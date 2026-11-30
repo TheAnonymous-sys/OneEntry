@@ -275,7 +275,7 @@ class MainActivity : FlutterActivity() {
 
     private fun launcherIconComponent(key: String) = ComponentName(
         this,
-        "$packageName.Icon${key.replaceFirstChar { it.uppercase() }}",
+        "${javaClass.name.substringBeforeLast('.')}.Icon${key.replaceFirstChar { it.uppercase() }}",
     )
 
     private fun requestNotificationPermission(result: MethodChannel.Result) {
