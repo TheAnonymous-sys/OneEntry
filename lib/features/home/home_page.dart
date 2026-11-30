@@ -51,6 +51,7 @@ class _HomePageState extends State<HomePage> {
   bool _selecting = false;
   bool _budgetLoading = false;
   int _budgetRequestGeneration = 0;
+  bool _initialBudgetRequested = false;
   bool _showEdgeButton = false;
   bool _edgeToBottom = true;
   double _lastScrollOffset = 0;
@@ -60,7 +61,11 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_handleScroll);
-    _loadSelectedBudget();
+    _budgetLoading = !widget.controller.initialized;
+    if (widget.controller.initialized) {
+      _initialBudgetRequested = true;
+      _loadSelectedBudget();
+    }
   }
 
   @override
@@ -78,6 +83,12 @@ class _HomePageState extends State<HomePage> {
     return AnimatedBuilder(
       animation: widget.controller,
       builder: (BuildContext context, Widget? child) {
+        if (widget.controller.initialized && !_initialBudgetRequested) {
+          _initialBudgetRequested = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) _loadSelectedBudget();
+          });
+        }
         final String query = _searchController.text.trim().toLowerCase();
         final List<LedgerEntry> periodEntries = widget.controller.visibleEntries
             .where(
@@ -508,6 +519,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _loadSelectedBudget() async {
+    if (!widget.controller.initialized) return;
     if (_year == null || _month == null || _day != null) return;
     final int generation = ++_budgetRequestGeneration;
     if (mounted) setState(() => _budgetLoading = true);

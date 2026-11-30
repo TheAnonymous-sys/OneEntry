@@ -116,11 +116,12 @@ class _BudgetPageState extends State<BudgetPage> {
           title: const Text('预算'),
           centerTitle: true,
           actions: <Widget>[
-            TextButton(
+            IconButton(
+              tooltip: _editing ? '完成编辑' : '编辑预算',
               onPressed: data == null
                   ? null
                   : () => setState(() => _editing = !_editing),
-              child: Text(_editing ? '完成' : '编辑'),
+              icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
             ),
           ],
         ),
@@ -153,17 +154,13 @@ class _BudgetPageState extends State<BudgetPage> {
                   key: ValueKey<String>(
                     '${_selectedMonth.year}-${_selectedMonth.month}',
                   ),
-                  month: _selectedMonth,
                   spent: spent,
                   outside: outside,
                   totalSpent: totalSpent,
                   budget: budget,
                   progress: progress,
-                  source: data.source,
-                  recurringSince: data.recurringSince,
                   editing: _editing,
-                  onTap: () => _editTotal(context, _selectedMonth, data),
-                  onSetBudget: !data.isSet
+                  onTap: _editing
                       ? () => _editTotal(context, _selectedMonth, data)
                       : null,
                 ),
@@ -172,15 +169,22 @@ class _BudgetPageState extends State<BudgetPage> {
                 const Padding(
                   padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
                   child: Text(
-                    '成员预算（可选）',
+                    '成员预算',
                     style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
                   ),
                 ),
                 ...budgetMembers.map(
                   (LedgerMember member) => Padding(
                     padding: const EdgeInsets.only(bottom: 9),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
+                    child: SwipeActionTile(
+                      actionLabel: '删除',
+                      onAction: () => controller.setMemberBudget(
+                        _selectedMonth,
+                        member.id,
+                        0,
+                      ),
+                      swipeEnabled: _editing,
+                      leftSwipeEnabled: _editing,
                       onTap: _editing && !member.archived
                           ? () => _editMemberBudget(context, member)
                           : null,
@@ -210,7 +214,7 @@ class _BudgetPageState extends State<BudgetPage> {
                     style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
                   ),
                 ),
-                if (data.categories.isEmpty)
+                if (data.categories.isEmpty && !_editing)
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 24),
                     child: Center(
@@ -234,6 +238,8 @@ class _BudgetPageState extends State<BudgetPage> {
                           entry.key,
                           0,
                         ),
+                        swipeEnabled: _editing,
+                        leftSwipeEnabled: _editing,
                         onTap: _editing
                             ? () => _editCategory(
                                 context,
@@ -856,30 +862,22 @@ class _MonthPickerSheetState extends State<_MonthPickerSheet> {
 
 class _BudgetHero extends StatelessWidget {
   const _BudgetHero({
-    required this.month,
     required this.spent,
     required this.outside,
     required this.totalSpent,
     required this.budget,
     required this.progress,
-    required this.source,
-    required this.recurringSince,
     required this.editing,
     required this.onTap,
-    required this.onSetBudget,
     super.key,
   });
-  final DateTime month;
   final double spent;
   final double outside;
   final double totalSpent;
   final double? budget;
   final double progress;
-  final BudgetSource source;
-  final DateTime? recurringSince;
   final bool editing;
   final VoidCallback? onTap;
-  final VoidCallback? onSetBudget;
 
   @override
   Widget build(BuildContext context) {
@@ -898,24 +896,6 @@ class _BudgetHero extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            if (isSet)
-              Row(
-                children: <Widget>[
-                  Text(
-                    source == BudgetSource.recurring
-                        ? '每月重复 · 始于 ${recurringSince?.year ?? month.year} 年 ${recurringSince?.month ?? month.month} 月'
-                        : '仅此月',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  const Spacer(),
-                  TextButton(onPressed: onTap, child: const Text('修改预算')),
-                ],
-              ),
-            if (isSet) const SizedBox(height: 17),
             if (!isSet) ...<Widget>[
               const Text(
                 '该月未设置预算',
@@ -928,8 +908,6 @@ class _BudgetHero extends StatelessWidget {
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: onSetBudget, child: const Text('设置预算')),
               const SizedBox(height: 16),
             ] else ...<Widget>[
               Text(

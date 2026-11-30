@@ -37,7 +37,6 @@ class _OneEntryBootstrapState extends State<OneEntryBootstrap> {
 
   Future<void> _initialize() async {
     setState(() {
-      _controller = null;
       _error = null;
       _stackTrace = null;
     });
@@ -46,17 +45,19 @@ class _OneEntryBootstrapState extends State<OneEntryBootstrap> {
       final LedgerController controller = LedgerController(
         LedgerRepository(database),
       );
-      await controller.initialize();
       if (!mounted) {
         controller.dispose();
         return;
       }
       setState(() => _controller = controller);
+      await controller.initialize();
+      if (!mounted) return;
       unawaited(_finishStartupTasks(controller));
     } catch (error, stackTrace) {
       debugPrint('OneEntry startup failed: $error\n$stackTrace');
       if (!mounted) return;
       setState(() {
+        _controller = null;
         _error = error;
         _stackTrace = stackTrace;
       });

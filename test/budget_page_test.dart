@@ -105,7 +105,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('该月未设置预算'), findsOneWidget);
-    expect(find.text('设置预算'), findsOneWidget);
+    expect(find.text('设置预算'), findsNothing);
     expect(find.text('已超支'), findsNothing);
     expect(find.textContaining('预算已使用'), findsNothing);
   });
@@ -131,7 +131,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置预算'));
+    await tester.tap(find.byTooltip('编辑预算'));
+    await tester.pump();
+    await tester.tap(find.text('该月未设置预算'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pump();
@@ -172,5 +174,41 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('旧成员 · 已归档'), findsOneWidget);
+  });
+
+  testWidgets('编辑空预算列表时只显示添加入口', (WidgetTester tester) async {
+    final DateTime month = DateTime(2026, 11);
+    final LedgerController controller = LedgerController(
+      _BudgetPageRepository(
+        data: (DateTime value) => BudgetMonthData(
+          month: DateTime(value.year, value.month),
+          total: 3000,
+          categories: const <String, double>{},
+          members: const <int, double>{},
+          source: BudgetSource.recurring,
+          recurringSince: DateTime(2026, 10),
+        ),
+      ),
+    );
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BudgetPage(controller: controller, month: month),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('仅此月'), findsNothing);
+    expect(find.textContaining('每月重复'), findsNothing);
+    expect(find.text('修改预算'), findsNothing);
+    await tester.tap(find.byTooltip('编辑预算'));
+    await tester.pump();
+
+    expect(find.text('成员预算'), findsOneWidget);
+    expect(find.textContaining('（可选）'), findsNothing);
+    expect(find.text('添加成员预算'), findsOneWidget);
+    expect(find.text('添加分类预算'), findsOneWidget);
+    expect(find.text('还没有分类预算'), findsNothing);
   });
 }
