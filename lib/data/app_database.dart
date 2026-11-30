@@ -2,7 +2,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
-  static const int schemaVersion = 9;
+  static const int schemaVersion = 10;
   static const String fileName = 'oneentry.db';
 
   AppDatabase({
@@ -41,6 +41,7 @@ class AppDatabase {
         if (version >= 7) await _migrate6To7(db);
         if (version >= 8) await _migrate7To8(db);
         if (version >= 9) await _migrate8To9(db);
+        if (version >= 10) await _migrate9To10(db);
         if (_seedOnCreate) await _seed(db);
       },
       onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -77,6 +78,10 @@ class AppDatabase {
           if (version < 9 && newVersion >= 9) {
             await _migrate8To9(txn);
             version = 9;
+          }
+          if (version < 10 && newVersion >= 10) {
+            await _migrate9To10(txn);
+            version = 10;
           }
           if (version != newVersion) {
             throw StateError(
@@ -670,6 +675,31 @@ class AppDatabase {
       SELECT id, recorded_by_member_id
       FROM transactions
       WHERE recorded_by_member_id IS NOT NULL
+    ''');
+  }
+
+  Future<void> _migrate9To10(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE budget_total_rules (
+        start_period TEXT PRIMARY KEY,
+        amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      DELETE FROM budgets
+      WHERE category_id IS NULL
+        AND id NOT IN (
+          SELECT MAX(id) FROM budgets
+          WHERE category_id IS NULL
+          GROUP BY period
+        )
+    ''');
+    await db.execute('''
+      CREATE UNIQUE INDEX idx_budgets_total_period
+      ON budgets(period)
+      WHERE category_id IS NULL
     ''');
   }
 

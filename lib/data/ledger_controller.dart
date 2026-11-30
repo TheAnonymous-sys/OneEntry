@@ -19,6 +19,9 @@ class LedgerController extends ChangeNotifier {
   final Map<String, double> categoryBudgets = <String, double>{};
   final Map<int, double> memberBudgets = <int, double>{};
   final Map<int, double> memberWallets = <int, double>{};
+  final Map<String, BudgetMonthData> _budgetMonths =
+      <String, BudgetMonthData>{};
+  final Map<String, int> _budgetLoadGenerations = <String, int>{};
   double commonFund = 0;
 
   double monthlyBudget = 0;
@@ -214,8 +217,16 @@ class LedgerController extends ChangeNotifier {
 
   Future<void> setMonthlyBudget(DateTime month, double amount) async {
     await _repository.setMonthlyBudget(month, amount);
-    if (isBudgetMonth(month)) monthlyBudget = amount;
-    notifyListeners();
+    await loadBudgetMonth(month, force: true);
+  }
+
+  Future<void> setRecurringMonthlyBudget(DateTime month, double amount) async {
+    await _repository.setRecurringMonthlyBudget(month, amount);
+    _budgetMonths.removeWhere(
+      (String key, BudgetMonthData value) =>
+          !value.month.isBefore(DateTime(month.year, month.month)),
+    );
+    await loadBudgetMonth(month, force: true);
   }
 
   Future<void> setMemberBudget(
@@ -224,14 +235,7 @@ class LedgerController extends ChangeNotifier {
     double amount,
   ) async {
     await _repository.setMemberBudget(month, memberId, amount);
-    if (isBudgetMonth(month)) {
-      if (amount <= 0) {
-        memberBudgets.remove(memberId);
-      } else {
-        memberBudgets[memberId] = amount;
-      }
-      notifyListeners();
-    }
+    await loadBudgetMonth(month, force: true);
   }
 
   Future<void> setCurrentMember(int memberId) async {
@@ -286,21 +290,47 @@ class LedgerController extends ChangeNotifier {
   bool isBudgetMonth(DateTime month) =>
       budgetMonth.year == month.year && budgetMonth.month == month.month;
 
+  BudgetMonthData? budgetForMonth(DateTime month) =>
+      _budgetMonths[_budgetKey(month)];
+
+  Future<BudgetMonthData> loadBudgetMonth(
+    DateTime month, {
+    bool force = false,
+  }) async {
+    final DateTime normalized = DateTime(month.year, month.month);
+    final String key = _budgetKey(normalized);
+    final BudgetMonthData? cached = _budgetMonths[key];
+    if (!force && cached != null) return cached;
+    final int generation = (_budgetLoadGenerations[key] ?? 0) + 1;
+    _budgetLoadGenerations[key] = generation;
+    final BudgetMonthData loaded = await _repository.loadBudgetMonth(
+      normalized,
+    );
+    if (_budgetLoadGenerations[key] == generation) {
+      _budgetMonths[key] = loaded;
+      if (isBudgetMonth(normalized)) _applyLegacyBudget(loaded);
+      notifyListeners();
+      return loaded;
+    }
+    return _budgetMonths[key] ?? loaded;
+  }
+
   Future<void> loadBudgetForMonth(DateTime month) async {
     final DateTime normalized = DateTime(month.year, month.month);
-    if (isBudgetMonth(normalized) && initialized) return;
-    final result = await _repository.loadBudget(normalized);
-    final Map<int, double> loadedMemberBudgets = await _repository
-        .loadMemberBudgets(normalized);
+    final BudgetMonthData data = await loadBudgetMonth(normalized);
     budgetMonth = normalized;
-    monthlyBudget = result.total;
+    _applyLegacyBudget(data);
+    notifyListeners();
+  }
+
+  void _applyLegacyBudget(BudgetMonthData data) {
+    monthlyBudget = data.total ?? 0;
     categoryBudgets
       ..clear()
-      ..addAll(result.categories);
+      ..addAll(data.categories);
     memberBudgets
       ..clear()
-      ..addAll(loadedMemberBudgets);
-    notifyListeners();
+      ..addAll(data.members);
   }
 
   Future<bool> setCategoryBudget(
@@ -308,22 +338,20 @@ class LedgerController extends ChangeNotifier {
     String category,
     double amount,
   ) async {
-    if (!isBudgetMonth(month)) await loadBudgetForMonth(month);
-    final double existing = categoryBudgets[category] ?? 0;
+    final BudgetMonthData data = await loadBudgetMonth(month);
+    final double existing = data.categories[category] ?? 0;
     final double nextTotal =
-        categoryBudgets.values.fold(0.0, (sum, value) => sum + value) -
+        data.categories.values.fold(0.0, (sum, value) => sum + value) -
         existing +
         amount;
-    if (nextTotal > monthlyBudget) return false;
+    if (nextTotal > (data.total ?? 0)) return false;
     await _repository.setCategoryBudget(month, category, amount);
-    if (amount <= 0) {
-      categoryBudgets.remove(category);
-    } else {
-      categoryBudgets[category] = amount;
-    }
-    notifyListeners();
+    await loadBudgetMonth(month, force: true);
     return true;
   }
+
+  String _budgetKey(DateTime month) =>
+      '${month.year}-${month.month.toString().padLeft(2, '0')}';
 
   Future<void> addAccount(
     String name,

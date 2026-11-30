@@ -50,6 +50,7 @@ class _HomePageState extends State<HomePage> {
   bool _searching = false;
   bool _selecting = false;
   bool _budgetLoading = false;
+  int _budgetRequestGeneration = 0;
   bool _showEdgeButton = false;
   bool _edgeToBottom = true;
   double _lastScrollOffset = 0;
@@ -59,6 +60,7 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_handleScroll);
+    _loadSelectedBudget();
   }
 
   @override
@@ -137,6 +139,12 @@ class _HomePageState extends State<HomePage> {
             .fold(0.0, (sum, entry) => sum + entry.amount);
         final bool monthlyPeriod =
             _year != null && _month != null && _day == null;
+        final DateTime? selectedBudgetMonth = monthlyPeriod
+            ? DateTime(_year!, _month!)
+            : null;
+        final budgetData = selectedBudgetMonth == null
+            ? null
+            : widget.controller.budgetForMonth(selectedBudgetMonth);
         final List<_HomeRow> rows = _homeRows(entries);
         return PopScope<void>(
           canPop: !_searching && !_selecting,
@@ -261,7 +269,8 @@ class _HomePageState extends State<HomePage> {
                                     income: income,
                                     expense: expense,
                                     spent: budgetSpent,
-                                    budget: widget.controller.monthlyBudget,
+                                    budget: budgetData?.total,
+                                    month: _month,
                                     monthlyPeriod: monthlyPeriod,
                                     loadingBudget: _budgetLoading,
                                     onBudgetTap: monthlyPeriod
@@ -495,10 +504,17 @@ class _HomePageState extends State<HomePage> {
           selected.day == null;
     });
     if (!_budgetLoading) return;
-    await widget.controller.loadBudgetForMonth(
-      DateTime(selected.year!, selected.month!),
-    );
-    if (mounted) setState(() => _budgetLoading = false);
+    await _loadSelectedBudget();
+  }
+
+  Future<void> _loadSelectedBudget() async {
+    if (_year == null || _month == null || _day != null) return;
+    final int generation = ++_budgetRequestGeneration;
+    if (mounted) setState(() => _budgetLoading = true);
+    await widget.controller.loadBudgetMonth(DateTime(_year!, _month!));
+    if (mounted && generation == _budgetRequestGeneration) {
+      setState(() => _budgetLoading = false);
+    }
   }
 
   String _periodLabel() {
@@ -1466,6 +1482,7 @@ class _SummaryCard extends StatelessWidget {
     required this.expense,
     required this.spent,
     required this.budget,
+    required this.month,
     required this.monthlyPeriod,
     required this.loadingBudget,
     required this.onBudgetTap,
@@ -1473,14 +1490,16 @@ class _SummaryCard extends StatelessWidget {
   final double income;
   final double expense;
   final double spent;
-  final double budget;
+  final double? budget;
+  final int? month;
   final bool monthlyPeriod;
   final bool loadingBudget;
   final VoidCallback? onBudgetTap;
 
   @override
   Widget build(BuildContext context) {
-    final bool over = spent > budget;
+    final bool hasBudget = budget != null && budget! > 0;
+    final bool over = hasBudget && spent > budget!;
     return Container(
       decoration: BoxDecoration(
         gradient: LinearGradient(
@@ -1533,7 +1552,9 @@ class _SummaryCard extends StatelessWidget {
                             child: Text(
                               loadingBudget
                                   ? '正在读取预算…'
-                                  : '本月预算 ¥${budget.toStringAsFixed(2)}',
+                                  : hasBudget
+                                  ? '${month ?? ''}月预算 ¥${budget!.toStringAsFixed(2)}'
+                                  : '${month ?? ''}月未设置预算',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -1543,13 +1564,13 @@ class _SummaryCard extends StatelessWidget {
                               ),
                             ),
                           ),
-                          if (!loadingBudget) ...<Widget>[
+                          if (!loadingBudget && hasBudget) ...<Widget>[
                             const SizedBox(width: 10),
                             Flexible(
                               child: Text(
                                 over
-                                    ? '超支 ¥${(spent - budget).toStringAsFixed(2)}'
-                                    : '剩余 ¥${(budget - spent).toStringAsFixed(2)}',
+                                    ? '超支 ¥${(spent - budget!).toStringAsFixed(2)}'
+                                    : '剩余 ¥${(budget! - spent).toStringAsFixed(2)}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.right,
@@ -1566,7 +1587,12 @@ class _SummaryCard extends StatelessWidget {
                               size: 20,
                               color: Colors.white,
                             ),
-                          ],
+                          ] else if (!loadingBudget)
+                            const Icon(
+                              Icons.chevron_right,
+                              size: 20,
+                              color: Colors.white,
+                            ),
                         ],
                       )
                     : const Row(

@@ -7,6 +7,28 @@ import '../services/tonglv_importer.dart';
 import '../utils/member_debt_calculator.dart';
 import 'app_database.dart';
 
+enum BudgetSource { unset, monthly, recurring }
+
+class BudgetMonthData {
+  const BudgetMonthData({
+    required this.month,
+    required this.total,
+    required this.categories,
+    required this.members,
+    required this.source,
+    this.recurringSince,
+  });
+
+  final DateTime month;
+  final double? total;
+  final Map<String, double> categories;
+  final Map<int, double> members;
+  final BudgetSource source;
+  final DateTime? recurringSince;
+
+  bool get isSet => total != null && total! > 0;
+}
+
 class LedgerSnapshot {
   const LedgerSnapshot({
     required this.accounts,
@@ -92,6 +114,7 @@ class LedgerRepository {
     'wallet_state',
     'transaction_wallet_sources',
     'transaction_recorders',
+    'budget_total_rules',
     'budgets',
     'settings',
     'import_jobs',
@@ -398,16 +421,57 @@ class LedgerRepository {
   Future<({double total, Map<String, double> categories})> loadBudget(
     DateTime month,
   ) async {
+    final BudgetMonthData data = await loadBudgetMonth(month);
+    return (total: data.total ?? 0, categories: data.categories);
+  }
+
+  Future<BudgetMonthData> loadBudgetMonth(DateTime month) async {
     final Database db = await _appDatabase.database;
-    final String period =
-        '${month.year}-${month.month.toString().padLeft(2, '0')}';
+    final DateTime normalized = DateTime(month.year, month.month);
+    return db.transaction(
+      (Transaction txn) => _loadBudgetMonth(txn, normalized),
+    );
+  }
+
+  Future<BudgetMonthData> _loadBudgetMonth(
+    DatabaseExecutor db,
+    DateTime month,
+  ) async {
+    final String period = _period(month);
     final List<Map<String, Object?>> totalRows = await db.query(
       'budgets',
       columns: <String>['amount_minor'],
       where: 'period = ? AND category_id IS NULL',
       whereArgs: <Object?>[period],
+      orderBy: 'id DESC',
       limit: 1,
     );
+    double? total;
+    BudgetSource source = BudgetSource.unset;
+    DateTime? recurringSince;
+    if (totalRows.isNotEmpty) {
+      final int amount = totalRows.first['amount_minor'] as int;
+      if (amount > 0) {
+        total = amount / 100;
+        source = BudgetSource.monthly;
+      }
+    } else {
+      final List<Map<String, Object?>> ruleRows = await db.query(
+        'budget_total_rules',
+        columns: <String>['start_period', 'amount_minor'],
+        where: 'start_period <= ?',
+        whereArgs: <Object?>[period],
+        orderBy: 'start_period DESC',
+        limit: 1,
+      );
+      if (ruleRows.isNotEmpty) {
+        total = (ruleRows.first['amount_minor'] as int) / 100;
+        source = BudgetSource.recurring;
+        recurringSince = _monthFromPeriod(
+          ruleRows.first['start_period'] as String,
+        );
+      }
+    }
     final List<Map<String, Object?>> categoryRows = await db.rawQuery(
       '''
       SELECT c.name, b.amount_minor
@@ -418,14 +482,25 @@ class LedgerRepository {
       ''',
       <Object?>[period],
     );
-    return (
-      total: totalRows.isEmpty
-          ? 0.0
-          : (totalRows.first['amount_minor'] as int) / 100,
+    final Map<int, double> members = <int, double>{
+      for (final Map<String, Object?> row in await db.query(
+        'member_budgets',
+        columns: <String>['member_id', 'amount_minor'],
+        where: 'period = ?',
+        whereArgs: <Object?>[period],
+      ))
+        row['member_id'] as int: (row['amount_minor'] as int) / 100,
+    };
+    return BudgetMonthData(
+      month: month,
+      total: total,
       categories: <String, double>{
         for (final Map<String, Object?> row in categoryRows)
           row['name'] as String: (row['amount_minor'] as int) / 100,
       },
+      members: members,
+      source: source,
+      recurringSince: recurringSince,
     );
   }
 
@@ -1068,6 +1143,9 @@ class LedgerRepository {
   }
 
   Future<void> setMonthlyBudget(DateTime month, double amount) async {
+    if (!amount.isFinite || amount <= 0) {
+      throw ArgumentError.value(amount, 'amount', '预算必须大于 0');
+    }
     final Database db = await _appDatabase.database;
     final String period =
         '${month.year}-${month.month.toString().padLeft(2, '0')}';
@@ -1078,15 +1156,55 @@ class LedgerRepository {
         where: 'period = ? AND category_id IS NULL',
         whereArgs: <Object?>[period],
       );
-      if (amount > 0) {
-        await txn.insert('budgets', <String, Object?>{
-          'period': period,
-          'category_id': null,
-          'amount_minor': _minor(amount),
-          'created_at': now,
-          'updated_at': now,
-        });
+      await txn.insert('budgets', <String, Object?>{
+        'period': period,
+        'category_id': null,
+        'amount_minor': _minor(amount),
+        'created_at': now,
+        'updated_at': now,
+      });
+    });
+  }
+
+  Future<void> setRecurringMonthlyBudget(DateTime month, double amount) async {
+    if (!amount.isFinite || amount <= 0) {
+      throw ArgumentError.value(amount, 'amount', '预算必须大于 0');
+    }
+    final Database db = await _appDatabase.database;
+    final String period = _period(month);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    await db.transaction((Transaction txn) async {
+      final int categoryTotal =
+          Sqflite.firstIntValue(
+            await txn.rawQuery(
+              '''
+              SELECT COALESCE(SUM(amount_minor), 0)
+              FROM budgets
+              WHERE period = ? AND category_id IS NOT NULL
+              ''',
+              <Object?>[period],
+            ),
+          ) ??
+          0;
+      if (categoryTotal > _minor(amount)) {
+        throw StateError('总预算不能小于该月分类预算合计');
       }
+      await txn.delete(
+        'budget_total_rules',
+        where: 'start_period >= ?',
+        whereArgs: <Object?>[period],
+      );
+      await txn.insert('budget_total_rules', <String, Object?>{
+        'start_period': period,
+        'amount_minor': _minor(amount),
+        'created_at': now,
+        'updated_at': now,
+      });
+      await txn.delete(
+        'budgets',
+        where: 'period = ? AND category_id IS NULL',
+        whereArgs: <Object?>[period],
+      );
     });
   }
 
@@ -1748,6 +1866,7 @@ class LedgerRepository {
     await db.transaction((Transaction txn) async {
       for (final String table in <String>[
         'transaction_recorders',
+        'budget_total_rules',
         'transaction_wallet_sources',
         'entry_history',
         'transaction_visible_members',
@@ -1910,6 +2029,7 @@ class LedgerRepository {
     await db.transaction((Transaction txn) async {
       for (final String table in <String>[
         'transaction_recorders',
+        'budget_total_rules',
         'transaction_wallet_sources',
         'entry_history',
         'transaction_visible_members',
@@ -2826,6 +2946,13 @@ class LedgerRepository {
   }
 
   int _minor(double amount) => (amount * 100).round();
+  String _period(DateTime month) =>
+      '${month.year}-${month.month.toString().padLeft(2, '0')}';
+  DateTime _monthFromPeriod(String period) {
+    final List<String> parts = period.split('-');
+    return DateTime(int.parse(parts[0]), int.parse(parts[1]));
+  }
+
   String _dateKey(DateTime date) =>
       '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
   String _uuid(String prefix, int timestamp) =>

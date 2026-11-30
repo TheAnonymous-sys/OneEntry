@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yibi/data/app_database.dart';
 import 'package:yibi/data/ledger_controller.dart';
@@ -12,6 +14,22 @@ class _FakeLedgerRepository extends LedgerRepository {
   int? savedDailyMinute;
   int? savedMemberBudgetId;
   double? savedMemberBudgetAmount;
+
+  @override
+  Future<BudgetMonthData> loadBudgetMonth(DateTime month) async =>
+      BudgetMonthData(
+        month: DateTime(month.year, month.month),
+        total: month.year == 2024 && month.month == 3 ? 3200 : null,
+        categories: month.year == 2024 && month.month == 3
+            ? <String, double>{'餐饮': 800}
+            : <String, double>{},
+        members: savedMemberBudgetId == null || savedMemberBudgetAmount == null
+            ? const <int, double>{}
+            : <int, double>{savedMemberBudgetId!: savedMemberBudgetAmount!},
+        source: month.year == 2024 && month.month == 3
+            ? BudgetSource.monthly
+            : BudgetSource.unset,
+      );
 
   @override
   Future<({Map<String, double> categories, double total})> loadBudget(
@@ -50,6 +68,19 @@ class _FakeLedgerRepository extends LedgerRepository {
   }
 }
 
+class _ControlledBudgetRepository extends LedgerRepository {
+  _ControlledBudgetRepository() : super(AppDatabase());
+
+  final Map<String, Completer<BudgetMonthData>> loads =
+      <String, Completer<BudgetMonthData>>{};
+
+  @override
+  Future<BudgetMonthData> loadBudgetMonth(DateTime month) {
+    final String key = '${month.year}-${month.month}';
+    return (loads[key] ??= Completer<BudgetMonthData>()).future;
+  }
+}
+
 void main() {
   test('可按首页选中月份切换预算', () async {
     final LedgerController controller = LedgerController(
@@ -62,6 +93,45 @@ void main() {
     expect(controller.budgetMonth, DateTime(2024, 3));
     expect(controller.monthlyBudget, 3200);
     expect(controller.categoryBudgets, <String, double>{'餐饮': 800});
+  });
+
+  test('不同月份乱序返回时仍分别保存在自己的月份中', () async {
+    final _ControlledBudgetRepository repository =
+        _ControlledBudgetRepository();
+    final LedgerController controller = LedgerController(repository);
+    addTearDown(controller.dispose);
+    final DateTime january = DateTime(2026, 1);
+    final DateTime february = DateTime(2026, 2);
+
+    final Future<BudgetMonthData> januaryLoad = controller.loadBudgetMonth(
+      january,
+    );
+    final Future<BudgetMonthData> februaryLoad = controller.loadBudgetMonth(
+      february,
+    );
+    repository.loads['2026-2']!.complete(
+      BudgetMonthData(
+        month: february,
+        total: 2200,
+        categories: const <String, double>{},
+        members: const <int, double>{},
+        source: BudgetSource.monthly,
+      ),
+    );
+    await februaryLoad;
+    repository.loads['2026-1']!.complete(
+      BudgetMonthData(
+        month: january,
+        total: 1100,
+        categories: const <String, double>{},
+        members: const <int, double>{},
+        source: BudgetSource.monthly,
+      ),
+    );
+    await januaryLoad;
+
+    expect(controller.budgetForMonth(january)?.total, 1100);
+    expect(controller.budgetForMonth(february)?.total, 2200);
   });
 
   test('主题色偏好会立即更新控制器', () async {
