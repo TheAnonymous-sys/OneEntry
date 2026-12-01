@@ -50,6 +50,10 @@ android {
             applicationIdSuffix = ".test"
             versionNameSuffix = "-test"
         }
+        getByName("profile") {
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+        }
         release {
             signingConfig = if (keystorePropertiesFile.exists()) {
                 signingConfigs.getByName("release")

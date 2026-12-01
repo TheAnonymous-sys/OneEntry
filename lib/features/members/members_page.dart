@@ -114,7 +114,6 @@ class _MembersPageState extends State<MembersPage> {
                   MaterialPageRoute<void>(
                     builder: (_) => _WalletsAndDebtsPage(
                       controller: widget.controller,
-                      onEditWallets: _editWallets,
                       onSettleDebt: _settleDebt,
                     ),
                   ),
@@ -315,38 +314,6 @@ class _MembersPageState extends State<MembersPage> {
     );
   }
 
-  Future<void> _editWallets(BuildContext context) async {
-    final _WalletAllocationResult? result =
-        await showModalBottomSheet<_WalletAllocationResult>(
-          context: context,
-          isScrollControlled: true,
-          useSafeArea: true,
-          builder: (BuildContext context) => _GlobalWalletAllocationSheet(
-            commonFund: widget.controller.commonFund,
-            members: widget.controller.members
-                .where(
-                  (LedgerMember member) =>
-                      !member.archived ||
-                      (widget.controller.memberWallets[member.id] ?? 0) != 0,
-                )
-                .toList(),
-            balances: widget.controller.memberWallets,
-          ),
-        );
-    if (result == null) return;
-    try {
-      await widget.controller.setWalletBalances(
-        commonFund: result.commonFund,
-        memberBalances: result.memberBalances,
-      );
-    } on StateError catch (error) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('${error.message}')));
-    }
-  }
-
   Future<void> _edit(BuildContext context, [LedgerMember? member]) async {
     final TextEditingController name = TextEditingController(
       text: member?.name ?? '',
@@ -538,37 +505,117 @@ class _MembersPageState extends State<MembersPage> {
       '#${(value & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
 }
 
-class _WalletsAndDebtsPage extends StatelessWidget {
+class _WalletsAndDebtsPage extends StatefulWidget {
   const _WalletsAndDebtsPage({
     required this.controller,
-    required this.onEditWallets,
     required this.onSettleDebt,
   });
 
   final LedgerController controller;
-  final Future<void> Function(BuildContext context) onEditWallets;
   final Future<void> Function(BuildContext context, _DebtSummary debt)
   onSettleDebt;
+
+  @override
+  State<_WalletsAndDebtsPage> createState() => _WalletsAndDebtsPageState();
+}
+
+class _WalletsAndDebtsPageState extends State<_WalletsAndDebtsPage> {
+  final TextEditingController _search = TextEditingController();
+  bool _searching = false;
+  bool _editing = false;
+
+  LedgerController get controller => widget.controller;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _toggleSearch() => setState(() {
+    _searching = !_searching;
+    if (!_searching) _search.clear();
+  });
+
+  Future<void> _editWallet(LedgerMember member) async {
+    final double current = controller.memberWallets[member.id] ?? 0;
+    final double? amount = await showModalBottomSheet<double>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (BuildContext context) => _MemberWalletAmountSheet(
+        member: member,
+        current: current,
+        commonFund: controller.commonFund,
+      ),
+    );
+    if (amount == null) return;
+    final Map<int, double> balances = Map<int, double>.from(
+      controller.memberWallets,
+    )..[member.id] = amount;
+    final double nextCommon = controller.commonFund + current - amount;
+    try {
+      await controller.setWalletBalances(
+        commonFund: nextCommon,
+        memberBalances: balances,
+      );
+    } on StateError catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${error.message}')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: controller,
     builder: (BuildContext context, Widget? child) {
-      final List<_DebtSummary> debts = _calculateDebtSummaries(controller);
+      final String query = _search.text.trim().toLowerCase();
       final List<LedgerMember> members = controller.members
           .where(
             (LedgerMember member) =>
-                !member.archived ||
-                (controller.memberWallets[member.id] ?? 0) > 0,
+                (!member.archived ||
+                    (controller.memberWallets[member.id] ?? 0) > 0) &&
+                member.name.toLowerCase().contains(query),
+          )
+          .toList();
+      final Set<int> memberIds = members
+          .map((LedgerMember member) => member.id)
+          .toSet();
+      final List<_DebtSummary> debts = _calculateDebtSummaries(controller)
+          .where(
+            (_DebtSummary debt) =>
+                query.isEmpty ||
+                memberIds.contains(debt.creditorMemberId) ||
+                memberIds.contains(debt.debtorMemberId),
           )
           .toList();
       return Scaffold(
         appBar: AppBar(
-          title: const Text('荷包与往来'),
+          title: _searching
+              ? TextField(
+                  controller: _search,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    hintText: '搜索成员',
+                    isDense: true,
+                    filled: false,
+                    border: InputBorder.none,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                )
+              : const Text('荷包与往来'),
           actions: <Widget>[
-            TextButton(
-              onPressed: () => onEditWallets(context),
-              child: const Text('分配'),
+            IconButton(
+              tooltip: _editing ? '完成编辑' : '编辑荷包',
+              onPressed: () => setState(() => _editing = !_editing),
+              icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
+            ),
+            IconButton(
+              tooltip: _searching ? '关闭搜索' : '搜索成员',
+              onPressed: _toggleSearch,
+              icon: Icon(_searching ? Icons.close : Icons.search),
             ),
           ],
         ),
@@ -586,89 +633,220 @@ class _WalletsAndDebtsPage extends StatelessWidget {
                 ),
               ),
             ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(4, 4, 4, 8),
-              child: Text(
-                '荷包',
-                style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
-              ),
-            ),
-            Card(
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                children: <Widget>[
-                  ListTile(
-                    leading: const CircleAvatar(
-                      child: Icon(Icons.groups_outlined),
-                    ),
-                    title: const Text('公共资金'),
-                    subtitle: const Text('未分配给成员的资金，不产生借款'),
-                    trailing: Text(
-                      '¥${controller.commonFund.toStringAsFixed(2)}',
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  ...members.map(
-                    (LedgerMember member) => ListTile(
-                      leading: CircleAvatar(
-                        backgroundColor: Color(member.colorValue),
-                        child: Text(
-                          member.name.substring(0, 1),
-                          style: const TextStyle(color: Colors.white),
-                        ),
-                      ),
-                      title: Text('${member.name}的荷包'),
-                      subtitle: member.archived ? const Text('已归档成员') : null,
-                      trailing: Text(
-                        '¥${(controller.memberWallets[member.id] ?? 0).toStringAsFixed(2)}',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
-              child: Text(
-                '待结算往来',
-                style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
-              ),
-            ),
-            if (debts.isEmpty)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(22),
-                  child: Center(child: Text('暂无成员借款')),
+            if (query.isEmpty)
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 4, 4, 8),
+                child: Text(
+                  '荷包',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
                 ),
-              )
-            else
+              ),
+            if (query.isEmpty || members.isNotEmpty)
               Card(
                 clipBehavior: Clip.antiAlias,
                 child: Column(
-                  children: debts
-                      .map(
-                        (_DebtSummary debt) => ListTile(
-                          leading: const Icon(Icons.handshake_outlined),
-                          title: Text('${debt.debtor} 欠 ${debt.creditor}'),
-                          subtitle: const Text('点击记录结算'),
-                          trailing: Text(
-                            '¥${debt.amount.toStringAsFixed(2)}',
-                            style: TextStyle(
-                              color: AppTheme.ledgerOf(context).expense,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          onTap: () => onSettleDebt(context, debt),
+                  children: <Widget>[
+                    if (query.isEmpty)
+                      ListTile(
+                        leading: const CircleAvatar(
+                          child: Icon(Icons.groups_outlined),
                         ),
-                      )
-                      .toList(),
+                        title: const Text('公共资金'),
+                        subtitle: const Text('未分配给成员的资金，不产生借款'),
+                        trailing: Text(
+                          '¥${controller.commonFund.toStringAsFixed(2)}',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ...members.map(
+                      (LedgerMember member) => ListTile(
+                        leading: CircleAvatar(
+                          backgroundColor: Color(member.colorValue),
+                          child: Text(
+                            member.name.substring(0, 1),
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                        title: Text('${member.name}的荷包'),
+                        subtitle: member.archived ? const Text('已归档成员') : null,
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Text(
+                              '¥${(controller.memberWallets[member.id] ?? 0).toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (_editing) ...<Widget>[
+                              const SizedBox(width: 8),
+                              Icon(
+                                Icons.edit_outlined,
+                                size: 18,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                            ],
+                          ],
+                        ),
+                        onTap: _editing ? () => _editWallet(member) : null,
+                      ),
+                    ),
+                  ],
                 ),
               ),
+            if (query.isNotEmpty && members.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 36),
+                child: Center(child: Text('没有匹配的成员')),
+              ),
+            if (query.isEmpty || debts.isNotEmpty) ...<Widget>[
+              const Padding(
+                padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
+                child: Text(
+                  '待结算往来',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
+                ),
+              ),
+              if (debts.isEmpty)
+                const Card(
+                  child: Padding(
+                    padding: EdgeInsets.all(22),
+                    child: Center(child: Text('暂无成员借款')),
+                  ),
+                )
+              else
+                Card(
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: debts
+                        .map(
+                          (_DebtSummary debt) => ListTile(
+                            leading: const Icon(Icons.handshake_outlined),
+                            title: Text('${debt.debtor} 欠 ${debt.creditor}'),
+                            subtitle: const Text('点击记录结算'),
+                            trailing: Text(
+                              '¥${debt.amount.toStringAsFixed(2)}',
+                              style: TextStyle(
+                                color: AppTheme.ledgerOf(context).expense,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            onTap: () => widget.onSettleDebt(context, debt),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ),
+            ],
           ],
         ),
       );
     },
+  );
+}
+
+class _MemberWalletAmountSheet extends StatefulWidget {
+  const _MemberWalletAmountSheet({
+    required this.member,
+    required this.current,
+    required this.commonFund,
+  });
+
+  final LedgerMember member;
+  final double current;
+  final double commonFund;
+
+  @override
+  State<_MemberWalletAmountSheet> createState() =>
+      _MemberWalletAmountSheetState();
+}
+
+class _MemberWalletAmountSheetState extends State<_MemberWalletAmountSheet> {
+  late final TextEditingController _amount = TextEditingController(
+    text: widget.current.toStringAsFixed(2),
+  );
+
+  double? get _value =>
+      double.tryParse(_amount.text.trim().replaceAll(RegExp(r'[,，\s¥￥]'), ''));
+
+  double get _remaining => widget.commonFund + widget.current - (_value ?? 0);
+
+  bool get _valid =>
+      _value != null && _value!.isFinite && _value! >= 0 && _remaining >= -.004;
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+    child: SafeArea(
+      top: false,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SizedBox(
+            height: 52,
+            child: Row(
+              children: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('取消'),
+                ),
+                Expanded(
+                  child: Text(
+                    '${widget.member.name}的荷包',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _valid
+                      ? () => Navigator.pop(context, _value)
+                      : null,
+                  child: const Text('保存'),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                _remaining >= 0
+                    ? '当前可分配公共资金 ¥${_remaining.toStringAsFixed(2)}'
+                    : '已超出公共资金 ¥${(-_remaining).toStringAsFixed(2)}',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: _remaining >= 0
+                      ? Theme.of(context).colorScheme.onSurfaceVariant
+                      : AppTheme.ledgerOf(context).expense,
+                ),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+            child: TextField(
+              controller: _amount,
+              autofocus: true,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              decoration: const InputDecoration(prefixText: '¥ '),
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) {
+                if (_valid) Navigator.pop(context, _value);
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
   );
 }
 
@@ -768,176 +946,6 @@ class _DebtSettlementSheetState extends State<_DebtSettlementSheet> {
                 ),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _WalletAllocationResult {
-  const _WalletAllocationResult({
-    required this.commonFund,
-    required this.memberBalances,
-  });
-  final double commonFund;
-  final Map<int, double> memberBalances;
-}
-
-class _GlobalWalletAllocationSheet extends StatefulWidget {
-  const _GlobalWalletAllocationSheet({
-    required this.commonFund,
-    required this.members,
-    required this.balances,
-  });
-  final double commonFund;
-  final List<LedgerMember> members;
-  final Map<int, double> balances;
-
-  @override
-  State<_GlobalWalletAllocationSheet> createState() =>
-      _GlobalWalletAllocationSheetState();
-}
-
-class _GlobalWalletAllocationSheetState
-    extends State<_GlobalWalletAllocationSheet> {
-  final TextEditingController _searchController = TextEditingController();
-  final Map<int, TextEditingController> _memberInputs =
-      <int, TextEditingController>{};
-
-  double get _expected =>
-      widget.commonFund +
-      widget.balances.values.fold<double>(
-        0,
-        (double sum, double value) => sum + value,
-      );
-
-  @override
-  void initState() {
-    super.initState();
-    for (final LedgerMember member in widget.members) {
-      _memberInputs[member.id] = TextEditingController(
-        text: (widget.balances[member.id] ?? 0).toStringAsFixed(2),
-      );
-    }
-  }
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    for (final TextEditingController input in _memberInputs.values) {
-      input.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final String query = _searchController.text.trim().toLowerCase();
-    final List<LedgerMember> filteredMembers = widget.members
-        .where(
-          (LedgerMember member) => member.name.toLowerCase().contains(query),
-        )
-        .toList();
-    final List<double> values = _memberInputs.values
-        .map((TextEditingController input) => double.tryParse(input.text) ?? 0)
-        .toList();
-    final double memberTotal = values.fold<double>(
-      0,
-      (sum, value) => sum + value,
-    );
-    final double commonFund = _expected - memberTotal;
-    final bool valid =
-        values.every((double value) => value >= 0) && commonFund >= -.004;
-    return FractionallySizedBox(
-      heightFactor: .86,
-      child: Column(
-        children: <Widget>[
-          SizedBox(
-            height: 56,
-            child: Row(
-              children: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
-                ),
-                const Expanded(
-                  child: Text(
-                    '分配成员荷包',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                ),
-                TextButton(
-                  onPressed: valid
-                      ? () => Navigator.pop(
-                          context,
-                          _WalletAllocationResult(
-                            commonFund: commonFund < 0 ? 0 : commonFund,
-                            memberBalances: <int, double>{
-                              for (final MapEntry<int, TextEditingController>
-                                  item
-                                  in _memberInputs.entries)
-                                item.key: double.tryParse(item.value.text) ?? 0,
-                            },
-                          ),
-                        )
-                      : null,
-                  child: const Text('保存'),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: Text(
-              valid
-                  ? '未分配的 ¥${commonFund.toStringAsFixed(2)} 将保留为公共资金'
-                  : '成员荷包已超出总资金 ¥${_expected.toStringAsFixed(2)}',
-              style: TextStyle(
-                color: valid ? null : AppTheme.ledgerOf(context).expense,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-            child: TextField(
-              controller: _searchController,
-              decoration: const InputDecoration(
-                hintText: '搜索成员',
-                prefixIcon: Icon(Icons.search, size: 20),
-              ),
-              textInputAction: TextInputAction.search,
-              onChanged: (_) => setState(() {}),
-            ),
-          ),
-          Expanded(
-            child: filteredMembers.isEmpty
-                ? const Center(child: Text('没有匹配的成员'))
-                : ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                    keyboardDismissBehavior:
-                        ScrollViewKeyboardDismissBehavior.onDrag,
-                    children: <Widget>[
-                      ...filteredMembers.map(
-                        (LedgerMember member) => Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: TextField(
-                            controller: _memberInputs[member.id],
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: '${member.name}的荷包',
-                              prefixText: '¥ ',
-                            ),
-                            onChanged: (_) => setState(() {}),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
           ),
         ],
       ),
@@ -1072,6 +1080,7 @@ class _MemberDetailPage extends StatelessWidget {
       final double expense = entries
           .where((entry) => entry.type == EntryType.expense)
           .fold(0, (sum, entry) => sum + _memberAmount(entry));
+      final double wallet = controller.memberWallets[memberId] ?? 0;
       final Map<String, List<LedgerEntry>> months =
           <String, List<LedgerEntry>>{};
       for (final LedgerEntry entry in entries) {
@@ -1142,6 +1151,38 @@ class _MemberDetailPage extends StatelessWidget {
                         ),
                       ],
                     ),
+                    if (wallet > 0) ...<Widget>[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.account_balance_wallet_outlined,
+                              size: 18,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              '荷包 ¥${wallet.toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 14),
                     Text(
                       '合计 ¥${expense.toStringAsFixed(2)}',

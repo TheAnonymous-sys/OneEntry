@@ -71,30 +71,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('分配成员荷包'), findsNothing);
 
-    await tester.tap(find.text('分配'));
+    expect(find.byTooltip('编辑荷包'), findsOneWidget);
+    expect(find.byTooltip('搜索成员'), findsOneWidget);
+    await tester.tap(find.byTooltip('搜索成员'));
+    await tester.pump();
+    await tester.enterText(find.byType(TextField), '小明');
+    await tester.pump();
+    expect(find.text('小明的荷包'), findsOneWidget);
+    expect(find.text('我的荷包'), findsNothing);
+    expect(find.text('我 欠 小明'), findsOneWidget);
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('编辑荷包'));
+    await tester.pump();
+    await tester.tap(find.text('小明的荷包'));
     await tester.pumpAndSettle();
-    final Finder memberSearch = find.byWidgetPredicate(
-      (Widget widget) =>
-          widget is TextField && widget.decoration?.hintText == '搜索成员',
-    );
-    expect(memberSearch, findsOneWidget);
-    expect(find.byType(TextField), findsNWidgets(3));
-    await tester.enterText(memberSearch, '小明');
+    expect(find.text('当前可分配公共资金 ¥80.00'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '30');
     await tester.pump();
-    final Finder allocationSheet = find.byType(FractionallySizedBox);
-    expect(
-      find.descendant(of: allocationSheet, matching: find.text('小明的荷包')),
-      findsOneWidget,
-    );
-    expect(
-      find.descendant(of: allocationSheet, matching: find.text('我的荷包')),
-      findsNothing,
-    );
-    await tester.enterText(memberSearch, '');
-    await tester.pump();
-    await tester.enterText(find.widgetWithText(TextField, '我的荷包'), '30');
-    await tester.pump();
-    expect(find.text('未分配的 ¥60.00 将保留为公共资金'), findsOneWidget);
+    expect(find.text('当前可分配公共资金 ¥60.00'), findsOneWidget);
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(controller.commonFund, 60);
@@ -108,5 +104,28 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.text('我 欠 小明'), findsNothing);
     expect(find.text('暂无成员借款'), findsOneWidget);
+  });
+
+  testWidgets('成员详情仅在有余额时显示荷包金额', (WidgetTester tester) async {
+    final _MembersController controller = _MembersController()
+      ..members.addAll(<LedgerMember>[
+        LedgerMember(id: 1, name: '我', colorValue: 0xFF2E7CF6),
+        LedgerMember(id: 2, name: '小明', colorValue: 0xFFF5A623),
+      ])
+      ..memberWallets[1] = 12;
+    addTearDown(controller.dispose);
+
+    await tester.pumpWidget(
+      MaterialApp(home: MembersPage(controller: controller)),
+    );
+    await tester.tap(find.text('我').last);
+    await tester.pumpAndSettle();
+    expect(find.text('荷包 ¥12.00'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('小明').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('荷包 ¥'), findsNothing);
   });
 }
