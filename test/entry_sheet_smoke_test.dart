@@ -635,6 +635,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('入账荷包'));
     await tester.pumpAndSettle();
+    expect(find.text('选择入账荷包'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '搜索荷包'), findsOneWidget);
     await tester.tap(find.text('公共资金').last);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('保存'));

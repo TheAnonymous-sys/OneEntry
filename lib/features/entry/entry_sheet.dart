@@ -714,72 +714,20 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
 
   Future<void> _pickWalletSourceForEntry(List<LedgerMember> members) async {
     _dismissKeyboard();
-    final _WalletSourceSelection?
-    result = await showModalBottomSheet<_WalletSourceSelection>(
-      context: context,
-      useSafeArea: true,
-      builder: (BuildContext context) => ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.only(bottom: 16),
-        children: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(18, 12, 18, 6),
-            child: Text(
-              _type == EntryType.expense ? '选择扣款荷包' : '选择入账荷包',
-              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
+    final _WalletSourceSelection? result =
+        await showModalBottomSheet<_WalletSourceSelection>(
+          context: context,
+          isScrollControlled: true,
+          useSafeArea: true,
+          builder: (BuildContext context) => _WalletSourcePickerSheet(
+            type: _type,
+            members: members,
+            commonFund: widget.controller.commonFund,
+            memberWallets: widget.controller.memberWallets,
+            automatic: !_manualWalletSource,
+            selectedMemberId: _manualWalletSourceMemberId,
           ),
-          ListTile(
-            leading: const Icon(Icons.auto_awesome_outlined),
-            title: Text(_type == EntryType.expense ? '按支出归属自动选择' : '跟随收入归属'),
-            subtitle: Text(
-              _type == EntryType.expense
-                  ? '单人优先成员荷包，多人或全体优先公共资金'
-                  : '收入进入归属成员的荷包；未指定则进入公共资金',
-            ),
-            trailing: !_manualWalletSource
-                ? const Icon(Icons.check_rounded)
-                : null,
-            onTap: () => Navigator.pop(
-              context,
-              const _WalletSourceSelection(automatic: true),
-            ),
-          ),
-          ListTile(
-            leading: const Icon(Icons.groups_outlined),
-            title: const Text('公共资金'),
-            subtitle: Text(
-              '当前 ¥${widget.controller.commonFund.toStringAsFixed(2)}',
-            ),
-            trailing: _manualWalletSource && _manualWalletSourceMemberId == null
-                ? const Icon(Icons.check_rounded)
-                : null,
-            onTap: () => Navigator.pop(
-              context,
-              const _WalletSourceSelection(automatic: false, memberId: null),
-            ),
-          ),
-          ...members.map(
-            (LedgerMember member) => ListTile(
-              leading: const Icon(Icons.account_balance_wallet_outlined),
-              title: Text('${member.name}的荷包'),
-              subtitle: Text(
-                '当前 ¥${(widget.controller.memberWallets[member.id] ?? 0).toStringAsFixed(2)}',
-              ),
-              trailing:
-                  _manualWalletSource &&
-                      _manualWalletSourceMemberId == member.id
-                  ? const Icon(Icons.check_rounded)
-                  : null,
-              onTap: () => Navigator.pop(
-                context,
-                _WalletSourceSelection(automatic: false, memberId: member.id),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
+        );
     if (!mounted || result == null) return;
     setState(() {
       _manualWalletSource = !result.automatic;
@@ -2417,6 +2365,142 @@ class _FundingEditorSheetState extends State<_FundingEditorSheet> {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _WalletSourcePickerSheet extends StatefulWidget {
+  const _WalletSourcePickerSheet({
+    required this.type,
+    required this.members,
+    required this.commonFund,
+    required this.memberWallets,
+    required this.automatic,
+    required this.selectedMemberId,
+  });
+
+  final EntryType type;
+  final List<LedgerMember> members;
+  final double commonFund;
+  final Map<int, double> memberWallets;
+  final bool automatic;
+  final int? selectedMemberId;
+
+  @override
+  State<_WalletSourcePickerSheet> createState() =>
+      _WalletSourcePickerSheetState();
+}
+
+class _WalletSourcePickerSheetState extends State<_WalletSourcePickerSheet> {
+  final TextEditingController _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final String query = _search.text.trim().toLowerCase();
+    final String automaticTitle = widget.type == EntryType.expense
+        ? '按支出归属自动选择'
+        : '跟随收入归属';
+    final bool showAutomatic =
+        query.isEmpty || automaticTitle.toLowerCase().contains(query);
+    final bool showCommon =
+        query.isEmpty || '公共资金'.toLowerCase().contains(query);
+    final List<LedgerMember> filteredMembers = widget.members
+        .where(
+          (LedgerMember member) =>
+              member.name.toLowerCase().contains(query) ||
+              '${member.name}的荷包'.toLowerCase().contains(query),
+        )
+        .toList();
+    final bool empty = !showAutomatic && !showCommon && filteredMembers.isEmpty;
+    final double height = (MediaQuery.sizeOf(context).height * .72)
+        .clamp(360.0, 620.0)
+        .toDouble();
+    return AnimatedPadding(
+      duration: const Duration(milliseconds: 160),
+      curve: Curves.easeOut,
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: SizedBox(
+        height: height,
+        child: Column(
+          children: <Widget>[
+            _PickerSheetHeader(
+              title: widget.type == EntryType.expense ? '选择扣款荷包' : '选择入账荷包',
+              onClose: () => Navigator.pop(context),
+            ),
+            _PickerSearchField(
+              controller: _search,
+              hintText: '搜索荷包',
+              onChanged: () => setState(() {}),
+            ),
+            const SizedBox(height: 6),
+            Expanded(
+              child: empty
+                  ? const _PickerEmpty(message: '没有匹配的荷包')
+                  : ListView(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 16),
+                      keyboardDismissBehavior:
+                          ScrollViewKeyboardDismissBehavior.onDrag,
+                      children: <Widget>[
+                        if (showAutomatic)
+                          _SelectorRow(
+                            icon: Icons.auto_awesome_outlined,
+                            title: automaticTitle,
+                            subtitle: widget.type == EntryType.expense
+                                ? '单人优先成员荷包，多人或全体优先公共资金'
+                                : '收入进入归属成员的荷包；未指定则进入公共资金',
+                            selected: widget.automatic,
+                            onTap: () => Navigator.pop(
+                              context,
+                              const _WalletSourceSelection(automatic: true),
+                            ),
+                          ),
+                        if (showCommon)
+                          _SelectorRow(
+                            icon: Icons.groups_outlined,
+                            title: '公共资金',
+                            subtitle:
+                                '当前 ¥${widget.commonFund.toStringAsFixed(2)}',
+                            selected:
+                                !widget.automatic &&
+                                widget.selectedMemberId == null,
+                            onTap: () => Navigator.pop(
+                              context,
+                              const _WalletSourceSelection(
+                                automatic: false,
+                                memberId: null,
+                              ),
+                            ),
+                          ),
+                        ...filteredMembers.map(
+                          (LedgerMember member) => _SelectorRow(
+                            color: Color(member.colorValue),
+                            title: '${member.name}的荷包',
+                            subtitle:
+                                '当前 ¥${(widget.memberWallets[member.id] ?? 0).toStringAsFixed(2)}',
+                            selected:
+                                !widget.automatic &&
+                                widget.selectedMemberId == member.id,
+                            onTap: () => Navigator.pop(
+                              context,
+                              _WalletSourceSelection(
+                                automatic: false,
+                                memberId: member.id,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }

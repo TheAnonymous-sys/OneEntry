@@ -73,6 +73,10 @@ void main() {
 
     expect(find.byTooltip('编辑荷包'), findsOneWidget);
     expect(find.byTooltip('搜索成员'), findsOneWidget);
+    expect(
+      tester.getCenter(find.byTooltip('搜索成员')).dx,
+      lessThan(tester.getCenter(find.byTooltip('编辑荷包')).dx),
+    );
     await tester.tap(find.byTooltip('搜索成员'));
     await tester.pump();
     await tester.enterText(find.byType(TextField), '小明');

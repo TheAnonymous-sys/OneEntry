@@ -608,14 +608,14 @@ class _WalletsAndDebtsPageState extends State<_WalletsAndDebtsPage> {
               : const Text('荷包与往来'),
           actions: <Widget>[
             IconButton(
-              tooltip: _editing ? '完成编辑' : '编辑荷包',
-              onPressed: () => setState(() => _editing = !_editing),
-              icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
-            ),
-            IconButton(
               tooltip: _searching ? '关闭搜索' : '搜索成员',
               onPressed: _toggleSearch,
               icon: Icon(_searching ? Icons.close : Icons.search),
+            ),
+            IconButton(
+              tooltip: _editing ? '完成编辑' : '编辑荷包',
+              onPressed: () => setState(() => _editing = !_editing),
+              icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
             ),
           ],
         ),
