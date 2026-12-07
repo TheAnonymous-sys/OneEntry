@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../data/ledger_controller.dart';
+import '../../data/ledger_repository.dart';
 import '../../theme/app_theme.dart';
 import '../categories/categories_page.dart';
 import '../recurring/recurring_rules_page.dart';
@@ -18,6 +19,102 @@ class SettingsPage extends StatefulWidget {
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _DataHealthPage extends StatefulWidget {
+  const _DataHealthPage({required this.controller});
+  final LedgerController controller;
+
+  @override
+  State<_DataHealthPage> createState() => _DataHealthPageState();
+}
+
+class _DataHealthPageState extends State<_DataHealthPage> {
+  List<DataRepairRecord> _records = const <DataRepairRecord>[];
+  bool _running = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final List<DataRepairRecord> records = await widget.controller
+        .dataRepairRecords();
+    if (mounted) setState(() => _records = records);
+  }
+
+  Future<void> _run() async {
+    setState(() => _running = true);
+    try {
+      final DataHealthReport report = await widget.controller
+          .runDataHealthCheck();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('检查完成：修复 ${report.fixed} 项，需核对 ${report.warnings} 项'),
+        ),
+      );
+      await _load();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('检查失败，未修改账本：$error')));
+      }
+    } finally {
+      if (mounted) setState(() => _running = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('数据检查与修复')),
+    body: ListView(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
+      children: <Widget>[
+        FilledButton.icon(
+          onPressed: _running ? null : _run,
+          icon: _running
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.health_and_safety_outlined),
+          label: Text(_running ? '正在检查…' : '立即检查'),
+        ),
+        const SizedBox(height: 12),
+        const Text(
+          '能够唯一确定的异常会自动修复；荷包归属等证据不足的问题只会列出，不会自动挪动余额。',
+          style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
+        ),
+        const SizedBox(height: 16),
+        if (_records.isEmpty)
+          const Center(child: Text('还没有修复或核对记录'))
+        else
+          ..._records.map(
+            (DataRepairRecord record) => Card(
+              child: ListTile(
+                leading: Icon(
+                  record.severity == 'fixed'
+                      ? Icons.check_circle_outline
+                      : Icons.warning_amber_rounded,
+                  color: record.severity == 'fixed'
+                      ? Theme.of(context).colorScheme.primary
+                      : AppTheme.expense,
+                ),
+                title: Text(record.reason),
+                subtitle: Text(
+                  '${record.severity == 'fixed' ? '已自动修复' : '需要核对'} · ${record.createdAt.toLocal()}',
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
 }
 
 class _SettingsPageState extends State<SettingsPage>
@@ -227,6 +324,17 @@ class _SettingsPageState extends State<SettingsPage>
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontFamily: 'monospace'),
+                      ),
+                    ),
+                    ListTile(
+                      title: const Text('数据检查与修复'),
+                      subtitle: const Text('检查资金、流水、角色和外键一致性'),
+                      trailing: const Icon(Icons.health_and_safety_outlined),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              _DataHealthPage(controller: widget.controller),
+                        ),
                       ),
                     ),
                     ListTile(
@@ -1317,6 +1425,38 @@ class _SettingsPageState extends State<SettingsPage>
       final String? message = await BackupService.importBackup(
         widget.controller,
         source: source,
+        confirmRestore: (BackupSummary summary) async {
+          if (!mounted) return false;
+          final String time = summary.exportedAt == null
+              ? '未知'
+              : _formatSnapshotTime(summary.exportedAt!.toLocal());
+          final bool? accepted = await showDialog<bool>(
+            context: context,
+            builder: (BuildContext context) => AlertDialog(
+              title: Text(summary.emptyLedger ? '确认用空账本覆盖？' : '确认恢复备份？'),
+              content: Text(
+                '备份时间：$time\n账户：${summary.accounts}\n成员：${summary.members}\n账目：${summary.entries}\n预算：${summary.budgets}'
+                '${summary.emptyLedger ? '\n\n此备份不含账目和预算，将覆盖当前账本。' : ''}',
+              ),
+              actions: <Widget>[
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  style: summary.emptyLedger
+                      ? FilledButton.styleFrom(
+                          backgroundColor: AppTheme.expense,
+                        )
+                      : null,
+                  child: const Text('确认恢复'),
+                ),
+              ],
+            ),
+          );
+          return accepted == true;
+        },
       );
       await NotificationService.scheduleRecurringCheck();
       if (mounted && message != null) {

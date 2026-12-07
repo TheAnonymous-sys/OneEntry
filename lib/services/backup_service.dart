@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 import '../data/ledger_controller.dart';
+import '../data/ledger_repository.dart';
 import '../models/ledger_models.dart';
 import 'system_file_service.dart';
 import 'snapshot_service.dart';
@@ -67,6 +68,7 @@ class BackupService {
   static Future<String?> importBackup(
     LedgerController controller, {
     ImportSource source = ImportSource.automatic,
+    Future<bool> Function(BackupSummary summary)? confirmRestore,
   }) async {
     final PickedDocument? document = await SystemFileService.open(
       mimeTypes: const <String>[
@@ -168,8 +170,14 @@ class BackupService {
       throw const FormatException('不支持的文件格式');
     }
     final Object? decoded = jsonDecode(utf8.decode(jsonBytes));
+    final Map<String, Object?> backup = Map<String, Object?>.from(
+      decoded as Map,
+    );
+    final BackupSummary summary = controller.inspectBackup(backup);
+    if (confirmRestore != null && !await confirmRestore(summary)) return null;
     await controller.replaceFromBackup(
-      Map<String, Object?>.from(decoded as Map),
+      backup,
+      allowEmptyOverwrite: confirmRestore != null,
     );
     return '已从 ${document.name} 恢复数据';
   }

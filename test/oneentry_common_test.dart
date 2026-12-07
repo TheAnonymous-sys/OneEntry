@@ -51,6 +51,33 @@ void main() {
     expect((data['tables'] as Map)['accounts'], hasLength(1));
   });
 
+  test('全表为空的备份不能直接覆盖非空账本', () async {
+    await controller.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 1,
+        category: '餐饮',
+        occurredAt: month,
+        note: '',
+        accountId: controller.accounts.single.id,
+      ),
+    );
+    final Map<String, Object?> backup = await controller.exportBackup();
+    final Map<String, Object?> tables = Map<String, Object?>.from(
+      backup['tables'] as Map,
+    );
+    for (final String key in tables.keys.toList()) {
+      tables[key] = <Object?>[];
+    }
+    backup['tables'] = tables;
+    await expectLater(
+      controller.replaceFromBackup(backup),
+      throwsA(isA<FormatException>()),
+    );
+    expect(controller.entries, hasLength(1));
+  });
+
   test('分类预算精确等于总预算', () async {
     await controller.loadBudgetForMonth(month);
     await controller.setMonthlyBudget(month, 26.20);
@@ -113,6 +140,80 @@ void main() {
     await controller.deleteEntry(entry);
     await controller.deleteEntry(entry);
     expect((await repository.load()).accounts.single.balance, 321);
+  });
+
+  test('使用修改前旧对象删除时按数据库最新账目回滚', () async {
+    await controller.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 30,
+        category: '餐饮',
+        occurredAt: month,
+        note: '旧值',
+        accountId: controller.accounts.single.id,
+      ),
+    );
+    final LedgerEntry stale = controller.entries.single;
+    await controller.updateEntry(
+      stale,
+      LedgerEntry(
+        id: stale.id,
+        type: EntryType.expense,
+        amount: 50,
+        category: '餐饮',
+        occurredAt: month,
+        note: '新值',
+        accountId: stale.accountId,
+      ),
+    );
+    await controller.deleteEntry(stale);
+    expect(controller.accounts.single.balance, 321);
+    expect(controller.entries, isEmpty);
+  });
+
+  test('使用过期对象再次修改会被拒绝且事务回滚', () async {
+    await controller.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 30,
+        category: '餐饮',
+        occurredAt: month,
+        note: '旧值',
+        accountId: controller.accounts.single.id,
+      ),
+    );
+    final LedgerEntry stale = controller.entries.single;
+    await controller.updateEntry(
+      stale,
+      LedgerEntry(
+        id: stale.id,
+        type: EntryType.expense,
+        amount: 50,
+        category: '餐饮',
+        occurredAt: month,
+        note: '新值',
+        accountId: stale.accountId,
+      ),
+    );
+    await expectLater(
+      controller.updateEntry(
+        stale,
+        LedgerEntry(
+          id: stale.id,
+          type: EntryType.expense,
+          amount: 40,
+          category: '餐饮',
+          occurredAt: month,
+          note: '过期修改',
+          accountId: stale.accountId,
+        ),
+      ),
+      throwsA(isA<StateError>()),
+    );
+    expect((await repository.load()).entries.single.amount, 50);
+    expect((await repository.load()).accounts.single.balance, 271);
   });
 
   test('批量删除收入会撤销账户和入账荷包', () async {
@@ -245,6 +346,9 @@ void main() {
     '午餐花了三十五块五': 35.5,
     '咖啡12元5角': 12.5,
     '午餐花了十二点五元': 12.5,
+    '咖啡12元5角3分': 12.53,
+    '三十五块五买了午餐': 35.5,
+    '午餐12块5': 12.5,
   }.entries) {
     test('语音金额 ${probe.key}', () {
       expect(parseVoiceEntry(probe.key, controller)?.amount, probe.value);

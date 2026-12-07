@@ -45,6 +45,10 @@ class LedgerController extends ChangeNotifier {
   bool initialized = false;
 
   Future<void> initialize() async {
+    final List<DateTime> monthsToRefresh = _budgetMonths.values
+        .map((BudgetMonthData data) => data.month)
+        .toSet()
+        .toList();
     _invalidateBudgetCache();
     final LedgerSnapshot snapshot = await _repository.load(
       budgetMonth: budgetMonth,
@@ -82,6 +86,13 @@ class LedgerController extends ChangeNotifier {
     commonFund = snapshot.commonFund;
     monthlyBudget = snapshot.monthlyBudget;
     _budgetMonths[_budgetKey(snapshot.budgetData.month)] = snapshot.budgetData;
+    for (final DateTime month in monthsToRefresh) {
+      if (_budgetKey(month) == _budgetKey(snapshot.budgetData.month)) continue;
+      final BudgetMonthData refreshed = await _repository.loadBudgetMonth(
+        month,
+      );
+      _budgetMonths[_budgetKey(month)] = refreshed;
+    }
     dailyReminderEnabled = snapshot.dailyReminderEnabled;
     dailyReminderHour = snapshot.dailyReminderHour;
     dailyReminderMinute = snapshot.dailyReminderMinute;
@@ -114,8 +125,26 @@ class LedgerController extends ChangeNotifier {
 
   Future<String> databasePath() => _repository.databasePath();
 
-  Future<void> replaceFromBackup(Map<String, Object?> backup) async {
-    await _repository.replaceFromBackup(backup);
+  Future<DataHealthReport> runDataHealthCheck() async {
+    final DataHealthReport report = await _repository.runDataHealthCheck();
+    await initialize();
+    return report;
+  }
+
+  Future<List<DataRepairRecord>> dataRepairRecords() =>
+      _repository.dataRepairRecords();
+
+  BackupSummary inspectBackup(Map<String, Object?> backup) =>
+      _repository.inspectBackup(backup);
+
+  Future<void> replaceFromBackup(
+    Map<String, Object?> backup, {
+    bool allowEmptyOverwrite = false,
+  }) async {
+    await _repository.replaceFromBackup(
+      backup,
+      allowEmptyOverwrite: allowEmptyOverwrite,
+    );
     await initialize();
   }
 

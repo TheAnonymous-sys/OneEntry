@@ -301,11 +301,12 @@ class _BudgetPageState extends State<BudgetPage> {
       data.total ?? 0,
     );
     if (result == null) return;
-    final double categoryTotal = data.categories.values.fold(
+    final int categoryTotalMinor = data.categories.values.fold<int>(
       0,
-      (sum, value) => sum + value,
+      (int sum, double value) => sum + (value * 100).round(),
     );
-    if (result.amount < categoryTotal && context.mounted) {
+    if ((result.amount * 100).round() < categoryTotalMinor && context.mounted) {
+      final double categoryTotal = categoryTotalMinor / 100;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('总预算不能小于分类预算合计 ¥${categoryTotal.toStringAsFixed(2)}'),
@@ -313,10 +314,17 @@ class _BudgetPageState extends State<BudgetPage> {
       );
       return;
     }
-    if (result.recurring) {
-      await controller.setRecurringMonthlyBudget(month, result.amount);
-    } else {
-      await controller.setMonthlyBudget(month, result.amount);
+    try {
+      if (result.recurring) {
+        await controller.setRecurringMonthlyBudget(month, result.amount);
+      } else {
+        await controller.setMonthlyBudget(month, result.amount);
+      }
+    } on StateError catch (error) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('${error.message}')));
     }
   }
 

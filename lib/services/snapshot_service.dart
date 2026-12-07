@@ -130,6 +130,7 @@ class SnapshotService {
     await create(controller, reason: 'before_restore', directory: directory);
     await controller.replaceFromBackup(
       Map<String, Object?>.from(wrapper['backup'] as Map),
+      allowEmptyOverwrite: true,
     );
   }
 

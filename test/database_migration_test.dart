@@ -193,7 +193,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  test('v5 数据库可连续升级到 v10', () async {
+  test('v5 数据库可连续升级到 v11', () async {
     final Directory temp = Directory.systemTemp.createTempSync(
       'oneentry-migration-fixture-',
     );
@@ -212,7 +212,7 @@ void main() {
     expectMigratedFixture(await LedgerRepository(version8).load());
   });
 
-  test('v5 完整备份可恢复到 v10', () async {
+  test('v5 完整备份可恢复到 v11', () async {
     final Directory temp = Directory.systemTemp.createTempSync(
       'oneentry-restore-fixture-',
     );

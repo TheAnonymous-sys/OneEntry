@@ -143,14 +143,25 @@ int? _targetAccountId(
 
 double? _extractAmount(String text) {
   const String moneyUnit = r'(?:元|块钱|块|圆)';
-  final RegExp arabicJiao = RegExp(
-    '(\\d+(?:\\.\\d+)?)\\s*$moneyUnit\\s*(\\d+)\\s*(?:角|毛)',
+  final RegExp arabicDetailed = RegExp(
+    '(\\d+(?:\\.\\d+)?)\\s*$moneyUnit\\s*(?:(\\d+)\\s*(?:角|毛))?\\s*(?:(\\d+)\\s*分)?',
   );
-  final RegExpMatch? arabicJiaoMatch = arabicJiao.firstMatch(text);
-  if (arabicJiaoMatch != null) {
-    final double yuan = double.parse(arabicJiaoMatch.group(1)!);
-    final double jiao = double.parse(arabicJiaoMatch.group(2)!);
-    return yuan + jiao / 10;
+  final RegExpMatch? detailedMatch = arabicDetailed.firstMatch(text);
+  if (detailedMatch != null &&
+      (detailedMatch.group(2) != null || detailedMatch.group(3) != null)) {
+    final double yuan = double.parse(detailedMatch.group(1)!);
+    final double jiao = double.tryParse(detailedMatch.group(2) ?? '') ?? 0;
+    final double fen = double.tryParse(detailedMatch.group(3) ?? '') ?? 0;
+    return yuan + jiao / 10 + fen / 100;
+  }
+
+  final RegExp arabicColloquial = RegExp(
+    '(\\d+(?:\\.\\d+)?)\\s*$moneyUnit\\s*(\\d)(?![\\d角毛分])',
+  );
+  final RegExpMatch? arabicColloquialMatch = arabicColloquial.firstMatch(text);
+  if (arabicColloquialMatch != null) {
+    return double.parse(arabicColloquialMatch.group(1)!) +
+        double.parse(arabicColloquialMatch.group(2)!) / 10;
   }
 
   final RegExp chineseDecimalWithUnit = RegExp(
@@ -164,7 +175,7 @@ double? _extractAmount(String text) {
   }
 
   final RegExp chineseColloquialJiao = RegExp(
-    '([零〇一二两三四五六七八九十百千万亿]+)$moneyUnit([零〇一二两三四五六七八九])(?:\\s|\$|[，。,.！!？?])',
+    '([零〇一二两三四五六七八九十百千万亿]+)$moneyUnit([零〇一二两三四五六七八九])(?![零〇一二两三四五六七八九十百千万亿点角毛分])',
   );
   final RegExpMatch? colloquialMatch = chineseColloquialJiao.firstMatch(text);
   if (colloquialMatch != null) {

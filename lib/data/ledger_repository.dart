@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:sqflite/sqflite.dart';
@@ -27,6 +28,57 @@ class BudgetMonthData {
   final DateTime? recurringSince;
 
   bool get isSet => total != null && total! > 0;
+}
+
+class DataRepairRecord {
+  const DataRepairRecord({
+    required this.severity,
+    required this.issueCode,
+    required this.entityType,
+    required this.entityId,
+    required this.action,
+    required this.reason,
+    required this.before,
+    required this.after,
+    required this.createdAt,
+  });
+  final String severity;
+  final String issueCode;
+  final String entityType;
+  final String? entityId;
+  final String action;
+  final String reason;
+  final String? before;
+  final String? after;
+  final DateTime createdAt;
+}
+
+class DataHealthReport {
+  const DataHealthReport({
+    required this.fixed,
+    required this.warnings,
+    required this.records,
+  });
+  final int fixed;
+  final int warnings;
+  final List<DataRepairRecord> records;
+}
+
+class BackupSummary {
+  const BackupSummary({
+    required this.accounts,
+    required this.members,
+    required this.entries,
+    required this.budgets,
+    required this.exportedAt,
+    required this.emptyLedger,
+  });
+  final int accounts;
+  final int members;
+  final int entries;
+  final int budgets;
+  final DateTime? exportedAt;
+  final bool emptyLedger;
 }
 
 class LedgerSnapshot {
@@ -98,6 +150,401 @@ class LedgerRepository {
 
   Future<String> databasePath() => _appDatabase.databasePath;
 
+  Future<DataHealthReport> ensureDataHealthChecked() async {
+    final Database db = await _appDatabase.database;
+    final List<Map<String, Object?>> rows = await db.query(
+      'settings',
+      columns: <String>['value'],
+      where: 'key = ?',
+      whereArgs: <Object?>['data_health_v11_completed'],
+      limit: 1,
+    );
+    if (rows.isNotEmpty && rows.first['value'] == '1') {
+      return DataHealthReport(
+        fixed: 0,
+        warnings: 0,
+        records: await dataRepairRecords(),
+      );
+    }
+    return runDataHealthCheck(automatic: true);
+  }
+
+  Future<DataHealthReport> runDataHealthCheck({bool automatic = false}) async {
+    final Database db = await _appDatabase.database;
+    final int started = DateTime.now().millisecondsSinceEpoch;
+    int fixed = 0;
+    int warnings = 0;
+    try {
+      await db.transaction((Transaction txn) async {
+        final int runId = await txn
+            .insert('data_repair_runs', <String, Object?>{
+              'started_at': started,
+              'status': 'running',
+              'automatic': automatic ? 1 : 0,
+              'summary': '',
+            });
+        Future<void> record({
+          required String severity,
+          required String code,
+          required String entityType,
+          String? entityId,
+          required String action,
+          required String reason,
+          Object? before,
+          Object? after,
+        }) async {
+          final String beforeJson = jsonEncode(before);
+          final String fingerprint = '$code|$entityType|$entityId|$beforeJson';
+          final int inserted = await txn
+              .insert('data_repair_records', <String, Object?>{
+                'run_id': runId,
+                'fingerprint': fingerprint,
+                'severity': severity,
+                'issue_code': code,
+                'entity_type': entityType,
+                'entity_id': entityId,
+                'action': action,
+                'reason': reason,
+                'before_json': before == null ? null : beforeJson,
+                'after_json': after == null ? null : jsonEncode(after),
+                'created_at': DateTime.now().millisecondsSinceEpoch,
+              }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          if (inserted <= 0) return;
+          if (severity == 'fixed') {
+            fixed++;
+          } else {
+            warnings++;
+          }
+        }
+
+        final List<Map<String, Object?>> foreignKeys = await txn.rawQuery(
+          'PRAGMA foreign_key_check',
+        );
+        for (final Map<String, Object?> issue in foreignKeys) {
+          await record(
+            severity: 'warning',
+            code: 'foreign_key',
+            entityType: '${issue['table']}',
+            entityId: '${issue['rowid']}',
+            action: 'needs_review',
+            reason: '发现孤立记录，未自动删除以避免丢失历史数据',
+            before: issue,
+          );
+        }
+
+        final List<Map<String, Object?>> transfers = await txn.rawQuery('''
+          SELECT t.id,
+            (SELECT COUNT(*) FROM transaction_members m WHERE m.transaction_id = t.id) AS member_count,
+            (SELECT COUNT(*) FROM transaction_recorders r WHERE r.transaction_id = t.id) AS recorder_count,
+            t.initiated_by_member_id, t.recorded_by_member_id
+          FROM transactions t
+          WHERE t.type = 'transfer' AND (
+            t.initiated_by_member_id IS NOT NULL OR
+            t.recorded_by_member_id IS NOT NULL OR
+            EXISTS (SELECT 1 FROM transaction_members m WHERE m.transaction_id = t.id) OR
+            EXISTS (SELECT 1 FROM transaction_recorders r WHERE r.transaction_id = t.id)
+          )
+        ''');
+        for (final Map<String, Object?> transfer in transfers) {
+          final int id = transfer['id'] as int;
+          await txn.delete(
+            'transaction_members',
+            where: 'transaction_id = ?',
+            whereArgs: <Object?>[id],
+          );
+          await txn.delete(
+            'transaction_recorders',
+            where: 'transaction_id = ?',
+            whereArgs: <Object?>[id],
+          );
+          await txn.update(
+            'transactions',
+            <String, Object?>{
+              'initiated_by_member_id': null,
+              'recorded_by_member_id': null,
+            },
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+          await record(
+            severity: 'fixed',
+            code: 'transfer_roles',
+            entityType: 'transaction',
+            entityId: '$id',
+            action: 'cleared_roles',
+            reason: '转账不适用成员归属与记录者角色',
+            before: transfer,
+            after: <String, Object?>{'member_count': 0, 'recorder_count': 0},
+          );
+        }
+
+        final List<Map<String, Object?>> accounts = await txn.query(
+          'accounts',
+          columns: <String>[
+            'id',
+            'name',
+            'kind',
+            'opening_balance_minor',
+            'balance_minor',
+            'credit_limit_minor',
+            'archived_at',
+          ],
+        );
+        final Map<int, int> expected = <int, int>{
+          for (final Map<String, Object?> account in accounts)
+            account['id'] as int: account['opening_balance_minor'] as int,
+        };
+        for (final Map<String, Object?> row in await txn.rawQuery('''
+          SELECT t.type, t.account_id, t.to_account_id,
+                 t.adjustment_delta_minor, f.account_id AS funding_account_id,
+                 f.amount_minor
+          FROM transactions t
+          LEFT JOIN transaction_fundings f ON f.transaction_id = t.id
+          ORDER BY t.id, f.sort_order
+        ''')) {
+          final String type = row['type'] as String;
+          if (type == 'adjustment') {
+            expected.update(
+              row['account_id'] as int,
+              (int value) =>
+                  value + ((row['adjustment_delta_minor'] as int?) ?? 0),
+            );
+            continue;
+          }
+          if (row['funding_account_id'] == null) continue;
+          final int source = row['funding_account_id'] as int;
+          final int amount = row['amount_minor'] as int;
+          if (type == 'expense') expected[source] = expected[source]! - amount;
+          if (type == 'income') expected[source] = expected[source]! + amount;
+          if (type == 'transfer') {
+            expected[source] = expected[source]! - amount;
+            final int? target = row['to_account_id'] as int?;
+            if (target != null) expected[target] = expected[target]! + amount;
+          }
+        }
+        for (final Map<String, Object?> account in accounts) {
+          final int id = account['id'] as int;
+          final int actual = account['balance_minor'] as int;
+          final int rebuilt = expected[id]!;
+          if (actual == rebuilt) continue;
+          final AccountKind kind = AccountKind.values.byName(
+            account['kind'] as String? ?? 'asset',
+          );
+          final int limit = (account['credit_limit_minor'] as int?) ?? 0;
+          final bool valid =
+              (kind != AccountKind.asset || rebuilt >= 0) &&
+              (kind != AccountKind.loan || rebuilt <= 0) &&
+              (kind != AccountKind.credit || rebuilt >= -limit);
+          if (valid) {
+            await txn.update(
+              'accounts',
+              <String, Object?>{
+                'balance_minor': rebuilt,
+                'updated_at': DateTime.now().millisecondsSinceEpoch,
+              },
+              where: 'id = ?',
+              whereArgs: <Object?>[id],
+            );
+            await record(
+              severity: 'fixed',
+              code: 'account_rebuild',
+              entityType: 'account',
+              entityId: '$id',
+              action: 'set_rebuilt_balance',
+              reason: '账户余额与开户余额、调整记录及现存流水不一致',
+              before: <String, Object?>{'balance_minor': actual},
+              after: <String, Object?>{'balance_minor': rebuilt},
+            );
+          } else {
+            await record(
+              severity: 'warning',
+              code: 'account_rebuild_invalid',
+              entityType: 'account',
+              entityId: '$id',
+              action: 'needs_review',
+              reason: '按流水重建的余额不符合账户类型约束，未自动修改',
+              before: <String, Object?>{
+                'balance_minor': actual,
+                'rebuilt_minor': rebuilt,
+                'kind': kind.name,
+              },
+            );
+          }
+        }
+
+        final List<Map<String, Object?>> archivedWallets = await txn.rawQuery(
+          '''
+          SELECT w.member_id, w.balance_minor
+          FROM member_wallets w JOIN members m ON m.id = w.member_id
+          WHERE m.archived_at IS NOT NULL AND w.balance_minor != 0
+        ''',
+        );
+        for (final Map<String, Object?> wallet in archivedWallets) {
+          final int memberId = wallet['member_id'] as int;
+          final int balance = wallet['balance_minor'] as int;
+          await txn.update(
+            'member_wallets',
+            <String, Object?>{
+              'balance_minor': 0,
+              'updated_at': DateTime.now().millisecondsSinceEpoch,
+            },
+            where: 'member_id = ?',
+            whereArgs: <Object?>[memberId],
+          );
+          await txn.rawUpdate(
+            'UPDATE wallet_state SET common_balance_minor = common_balance_minor + ?, updated_at = ? WHERE id = 1',
+            <Object?>[balance, DateTime.now().millisecondsSinceEpoch],
+          );
+          await record(
+            severity: 'fixed',
+            code: 'archived_member_wallet',
+            entityType: 'member',
+            entityId: '$memberId',
+            action: 'moved_to_common',
+            reason: '归档成员不能继续持有荷包余额，已按既有归档规则转回公共资金',
+            before: <String, Object?>{'balance_minor': balance},
+            after: <String, Object?>{'balance_minor': 0},
+          );
+        }
+
+        final List<Map<String, Object?>> budgetPeriods = await txn.rawQuery('''
+          SELECT DISTINCT period FROM budgets WHERE category_id IS NOT NULL
+        ''');
+        for (final Map<String, Object?> row in budgetPeriods) {
+          final DateTime month = _monthFromPeriod(row['period'] as String);
+          final BudgetMonthData data = await _loadBudgetMonth(txn, month);
+          final int categoryTotal = data.categories.values.fold<int>(
+            0,
+            (int sum, double amount) => sum + _minor(amount),
+          );
+          if (categoryTotal > _minor(data.total ?? 0)) {
+            await record(
+              severity: 'warning',
+              code: 'budget_category_over_total',
+              entityType: 'budget',
+              entityId: row['period'] as String,
+              action: 'needs_review',
+              reason: '分类预算合计高于该月有效总预算，存在多种修复方式，未自动修改',
+              before: <String, Object?>{
+                'total_minor': _minor(data.total ?? 0),
+                'category_total_minor': categoryTotal,
+              },
+            );
+          }
+        }
+
+        final int activeTotal =
+            Sqflite.firstIntValue(
+              await txn.rawQuery(
+                'SELECT COALESCE(SUM(balance_minor), 0) FROM accounts WHERE archived_at IS NULL',
+              ),
+            ) ??
+            0;
+        final int memberTotal =
+            Sqflite.firstIntValue(
+              await txn.rawQuery('''
+                SELECT COALESCE(SUM(w.balance_minor), 0)
+                FROM member_wallets w JOIN members m ON m.id = w.member_id
+                WHERE m.archived_at IS NULL
+              '''),
+            ) ??
+            0;
+        final int common =
+            Sqflite.firstIntValue(
+              await txn.rawQuery(
+                'SELECT common_balance_minor FROM wallet_state WHERE id = 1',
+              ),
+            ) ??
+            0;
+        if (memberTotal + common != activeTotal) {
+          await record(
+            severity: 'warning',
+            code: 'wallet_ownership',
+            entityType: 'wallet_state',
+            entityId: '1',
+            action: 'needs_review',
+            reason: '账户总额与成员荷包、公共资金不一致；缺少历史荷包来源，未自动挪动用户资金',
+            before: <String, Object?>{
+              'account_total_minor': activeTotal,
+              'member_total_minor': memberTotal,
+              'common_minor': common,
+            },
+          );
+        }
+        final int detachedDeletes =
+            Sqflite.firstIntValue(
+              await txn.rawQuery(
+                "SELECT COUNT(*) FROM entry_history WHERE action = 'deleted' AND transaction_id IS NULL",
+              ),
+            ) ??
+            0;
+        if (detachedDeletes > 0 && memberTotal > 0) {
+          await record(
+            severity: 'warning',
+            code: 'historical_wallet_attribution',
+            entityType: 'wallet_state',
+            entityId: '1',
+            action: 'needs_review',
+            reason: '历史删除记录已失去原始荷包来源，无法唯一判断成员荷包是否应退回资金',
+            before: <String, Object?>{
+              'detached_deleted_entries': detachedDeletes,
+              'member_total_minor': memberTotal,
+              'common_minor': common,
+            },
+          );
+        }
+
+        await txn.insert('settings', <String, Object?>{
+          'key': 'data_health_v11_completed',
+          'value': '1',
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        await txn.update(
+          'data_repair_runs',
+          <String, Object?>{
+            'completed_at': DateTime.now().millisecondsSinceEpoch,
+            'status': 'completed',
+            'summary': '自动修复 $fixed 项，需核对 $warnings 项',
+          },
+          where: 'id = ?',
+          whereArgs: <Object?>[runId],
+        );
+      });
+    } catch (_) {
+      rethrow;
+    }
+    return DataHealthReport(
+      fixed: fixed,
+      warnings: warnings,
+      records: await dataRepairRecords(),
+    );
+  }
+
+  Future<List<DataRepairRecord>> dataRepairRecords() async {
+    final Database db = await _appDatabase.database;
+    final List<Map<String, Object?>> rows = await db.query(
+      'data_repair_records',
+      orderBy: 'created_at DESC, id DESC',
+    );
+    return rows
+        .map(
+          (Map<String, Object?> row) => DataRepairRecord(
+            severity: row['severity'] as String,
+            issueCode: row['issue_code'] as String,
+            entityType: row['entity_type'] as String,
+            entityId: row['entity_id'] as String?,
+            action: row['action'] as String,
+            reason: row['reason'] as String,
+            before: row['before_json'] as String?,
+            after: row['after_json'] as String?,
+            createdAt: DateTime.fromMillisecondsSinceEpoch(
+              row['created_at'] as int,
+            ),
+          ),
+        )
+        .toList();
+  }
+
   static const List<String> backupTables = <String>[
     'accounts',
     'members',
@@ -118,11 +565,14 @@ class LedgerRepository {
     'transaction_recorders',
     'budget_total_rules',
     'budgets',
+    'data_repair_runs',
+    'data_repair_records',
     'settings',
     'import_jobs',
   ];
 
   Future<LedgerSnapshot> load({DateTime? budgetMonth}) async {
+    await ensureDataHealthChecked();
     final Database db = await _appDatabase.database;
     await _reconcileWalletTotal(db);
     final List<LedgerAccount> accounts = (await db.query(
@@ -719,13 +1169,13 @@ class LedgerRepository {
     final Database db = await _appDatabase.database;
     final int now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((Transaction txn) async {
-      await _applyBalance(txn, previous, -1);
-      await _applyWalletBalances(
-        txn,
-        previous.type,
-        previous.walletSources,
-        -1,
-      );
+      final LedgerEntry? current = await _entryById(txn, previous.id);
+      if (current == null) throw StateError('账目已被删除，请刷新后重试');
+      if (!_sameEntryVersion(previous, current)) {
+        throw StateError('账目已在其他位置被修改，请刷新后重试');
+      }
+      await _applyBalance(txn, current, -1);
+      await _applyWalletBalances(txn, current.type, current.walletSources, -1);
       final List<EntryFunding> fundings = await _resolveFundings(txn, next);
       final List<MemberShare> memberShares = _resolvedMemberShares(next);
       final List<WalletSource> walletSources = _resolvedWalletSources(
@@ -815,7 +1265,7 @@ class LedgerRepository {
         transactionUuid: uuidRows.first['uuid'] as String,
         action: 'updated',
         actorMemberId: next.recordedByMemberId,
-        summary: _entryUpdateSummary(previous, next),
+        summary: _entryUpdateSummary(current, next),
         occurredAt: now,
       );
     });
@@ -841,18 +1291,19 @@ class LedgerRepository {
       limit: 1,
     );
     if (rows.isEmpty) return false;
-    final List<WalletSource> walletSources = entry.walletSources.isNotEmpty
-        ? entry.walletSources
-        : _resolvedWalletSources(entry, _resolvedMemberShares(entry));
-    await _applyBalance(txn, entry, -1);
-    await _applyWalletBalances(txn, entry.type, walletSources, -1);
+    final LedgerEntry current = (await _entryById(txn, entry.id))!;
+    final List<WalletSource> walletSources = current.walletSources.isNotEmpty
+        ? current.walletSources
+        : _resolvedWalletSources(current, _resolvedMemberShares(current));
+    await _applyBalance(txn, current, -1);
+    await _applyWalletBalances(txn, current.type, walletSources, -1);
     await _insertHistory(
       txn,
       transactionId: entry.id,
       transactionUuid: rows.first['uuid'] as String,
       action: 'deleted',
-      actorMemberId: entry.recordedByMemberId,
-      summary: '$summaryPrefix ¥${entry.amount.toStringAsFixed(2)}',
+      actorMemberId: current.recordedByMemberId,
+      summary: '$summaryPrefix ¥${current.amount.toStringAsFixed(2)}',
       occurredAt: DateTime.now().millisecondsSinceEpoch,
     );
     await txn.delete(
@@ -1565,7 +2016,16 @@ class LedgerRepository {
     final Database db = await _appDatabase.database;
     final int now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((Transaction txn) async {
-      final List<EntryType> editableTypes = entries
+      final List<LedgerEntry> currentEntries = <LedgerEntry>[];
+      for (final LedgerEntry requested in entries) {
+        final LedgerEntry? current = await _entryById(txn, requested.id);
+        if (current == null) throw StateError('部分账目已被删除，请刷新后重试');
+        if (!_sameEntryVersion(requested, current)) {
+          throw StateError('部分账目已被修改，请刷新后重试');
+        }
+        currentEntries.add(current);
+      }
+      final List<EntryType> editableTypes = currentEntries
           .where(
             (entry) =>
                 entry.type == EntryType.expense ||
@@ -1583,7 +2043,7 @@ class LedgerRepository {
                   : editableTypes.first,
             )
           : null;
-      for (final LedgerEntry entry in entries) {
+      for (final LedgerEntry entry in currentEntries) {
         final bool rolesSupported =
             entry.type == EntryType.expense || entry.type == EntryType.income;
         final bool updatePayers = changePayers && rolesSupported;
@@ -1852,6 +2312,8 @@ class LedgerRepository {
     await db.transaction((Transaction txn) async {
       for (final String table in <String>[
         'transaction_recorders',
+        'data_repair_records',
+        'data_repair_runs',
         'budget_total_rules',
         'transaction_wallet_sources',
         'entry_history',
@@ -1998,7 +2460,41 @@ class LedgerRepository {
     };
   }
 
-  Future<void> replaceFromBackup(Map<String, Object?> backup) async {
+  BackupSummary inspectBackup(Map<String, Object?> backup) {
+    if (backup['format'] != 'oneentry-backup') {
+      throw const FormatException('不是一笔的完整备份');
+    }
+    final int sourceVersion = (backup['schemaVersion'] as num?)?.toInt() ?? 0;
+    if (sourceVersion < 1 || sourceVersion > AppDatabase.schemaVersion) {
+      throw const FormatException('备份数据库版本无效');
+    }
+    final Object? rawTables = backup['tables'];
+    if (rawTables is! Map) throw const FormatException('备份缺少数据表');
+    final Map<String, Object?> tables = Map<String, Object?>.from(rawTables);
+    _validateBackupTables(tables, sourceVersion);
+    if (tables.values.every(
+      (Object? value) => value is List && value.isEmpty,
+    )) {
+      throw const FormatException('备份中的所有数据表均为空，可能已损坏或被截断');
+    }
+    _normalizeBudgetTotalsForRestore(tables);
+    int count(String table) => (tables[table] as List?)?.length ?? 0;
+    final int entries = count('transactions');
+    final int budgets = count('budgets') + count('budget_total_rules');
+    return BackupSummary(
+      accounts: count('accounts'),
+      members: count('members'),
+      entries: entries,
+      budgets: budgets,
+      exportedAt: DateTime.tryParse('${backup['exportedAt'] ?? ''}'),
+      emptyLedger: entries == 0 && budgets == 0,
+    );
+  }
+
+  Future<void> replaceFromBackup(
+    Map<String, Object?> backup, {
+    bool allowEmptyOverwrite = false,
+  }) async {
     if (backup['format'] != 'oneentry-backup') {
       throw const FormatException('不是一笔的完整备份');
     }
@@ -2017,10 +2513,26 @@ class LedgerRepository {
     }
     final Map<String, Object?> tables = Map<String, Object?>.from(rawTables);
     _validateBackupTables(tables, sourceVersion);
+    _normalizeBudgetTotalsForRestore(tables);
     final Database db = await _appDatabase.database;
+    final BackupSummary summary = inspectBackup(backup);
+    final int currentContent =
+        (Sqflite.firstIntValue(
+              await db.rawQuery('SELECT COUNT(*) FROM transactions'),
+            ) ??
+            0) +
+        (Sqflite.firstIntValue(
+              await db.rawQuery('SELECT COUNT(*) FROM budgets'),
+            ) ??
+            0);
+    if (summary.emptyLedger && currentContent > 0 && !allowEmptyOverwrite) {
+      throw StateError('空账本将覆盖当前数据，需要再次确认');
+    }
     await db.transaction((Transaction txn) async {
       for (final String table in <String>[
         'transaction_recorders',
+        'data_repair_records',
+        'data_repair_runs',
         'budget_total_rules',
         'transaction_wallet_sources',
         'entry_history',
@@ -2058,6 +2570,44 @@ class LedgerRepository {
     });
   }
 
+  void _normalizeBudgetTotalsForRestore(Map<String, Object?> tables) {
+    final List<Object?>? rawBudgets = tables['budgets'] as List<Object?>?;
+    if (rawBudgets == null) return;
+    final Map<String, List<Map<String, Object?>>> totals =
+        <String, List<Map<String, Object?>>>{};
+    for (final Object? raw in rawBudgets) {
+      final Map<String, Object?> row = Map<String, Object?>.from(raw as Map);
+      if (row['category_id'] != null) continue;
+      totals
+          .putIfAbsent(row['period'] as String, () => <Map<String, Object?>>[])
+          .add(row);
+    }
+    final Set<Object?> removeIds = <Object?>{};
+    for (final MapEntry<String, List<Map<String, Object?>>> item
+        in totals.entries) {
+      if (item.value.length <= 1) continue;
+      final Set<int> amounts = item.value
+          .map((Map<String, Object?> row) => row['amount_minor'] as int)
+          .toSet();
+      if (amounts.length > 1) {
+        throw FormatException('${item.key} 存在冲突的多条总预算，未恢复任何数据');
+      }
+      item.value.sort(
+        (Map<String, Object?> a, Map<String, Object?> b) =>
+            ((b['updated_at'] as int?) ?? (b['id'] as int?) ?? 0).compareTo(
+              (a['updated_at'] as int?) ?? (a['id'] as int?) ?? 0,
+            ),
+      );
+      removeIds.addAll(item.value.skip(1).map((row) => row['id']));
+    }
+    if (removeIds.isNotEmpty) {
+      tables['budgets'] = rawBudgets.where((Object? raw) {
+        final Map row = raw as Map;
+        return !removeIds.contains(row['id']);
+      }).toList();
+    }
+  }
+
   void _validateBackupTables(Map<String, Object?> tables, int sourceVersion) {
     final Set<String> required = <String>{
       'accounts',
@@ -2086,6 +2636,10 @@ class LedgerRepository {
         'transaction_recorders',
       ],
       if (sourceVersion >= 10) 'budget_total_rules',
+      if (sourceVersion >= 11) ...<String>[
+        'data_repair_runs',
+        'data_repair_records',
+      ],
     };
     for (final String table in required) {
       if (!tables.containsKey(table) || tables[table] is! List) {
@@ -2539,6 +3093,131 @@ class LedgerRepository {
       recurringFrequency: (row['recurring_frequency'] as String?) ?? 'month',
       adjustmentDelta: ((row['adjustment_delta_minor'] as int?) ?? 0) / 100,
     );
+  }
+
+  Future<LedgerEntry?> _entryById(DatabaseExecutor db, int id) async {
+    final List<Map<String, Object?>> rows = await db.rawQuery(
+      '''
+      SELECT t.*, c.name AS category_name, r.frequency AS recurring_frequency
+      FROM transactions t
+      LEFT JOIN categories c ON c.id = t.category_id
+      LEFT JOIN recurring_rules r ON r.id = t.recurring_rule_id
+      WHERE t.id = ?
+      LIMIT 1
+      ''',
+      <Object?>[id],
+    );
+    if (rows.isEmpty) return null;
+    final List<Map<String, Object?>> memberRows = await db.query(
+      'transaction_members',
+      where: 'transaction_id = ?',
+      whereArgs: <Object?>[id],
+      orderBy: 'member_id',
+    );
+    final List<int> memberIds = memberRows
+        .map((Map<String, Object?> row) => row['member_id'] as int)
+        .toList();
+    final List<MemberShare> memberShares = memberRows
+        .map(
+          (Map<String, Object?> row) => MemberShare(
+            memberId: row['member_id'] as int,
+            amount: ((row['share_minor'] as int?) ?? 0) / 100,
+          ),
+        )
+        .toList();
+    final List<EntryFunding> fundings =
+        (await db.query(
+          'transaction_fundings',
+          where: 'transaction_id = ?',
+          whereArgs: <Object?>[id],
+          orderBy: 'sort_order, id',
+        )).map((Map<String, Object?> row) {
+          return EntryFunding(
+            accountId: row['account_id'] as int,
+            memberId: row['member_id'] as int?,
+            amount: (row['amount_minor'] as int) / 100,
+          );
+        }).toList();
+    final List<int> visibleMemberIds = (await db.query(
+      'transaction_visible_members',
+      where: 'transaction_id = ?',
+      whereArgs: <Object?>[id],
+      orderBy: 'member_id',
+    )).map((Map<String, Object?> row) => row['member_id'] as int).toList();
+    final List<WalletSource> walletSources =
+        (await db.query(
+          'transaction_wallet_sources',
+          where: 'transaction_id = ?',
+          whereArgs: <Object?>[id],
+          orderBy: 'sort_order, id',
+        )).map((Map<String, Object?> row) {
+          return WalletSource(
+            sourceMemberId: row['source_member_id'] as int?,
+            payerMemberId: row['payer_member_id'] as int?,
+            amount: (row['amount_minor'] as int) / 100,
+          );
+        }).toList();
+    final List<int> recorderIds = (await db.query(
+      'transaction_recorders',
+      where: 'transaction_id = ?',
+      whereArgs: <Object?>[id],
+      orderBy: 'member_id',
+    )).map((Map<String, Object?> row) => row['member_id'] as int).toList();
+    return _entryFromRow(
+      rows.first,
+      memberIds,
+      memberShares,
+      fundings,
+      visibleMemberIds,
+      walletSources,
+      recorderIds,
+    );
+  }
+
+  bool _sameEntryVersion(LedgerEntry expected, LedgerEntry actual) {
+    bool sameInts(List<int> a, List<int> b) =>
+        a.length == b.length && a.toSet().containsAll(b);
+    bool sameFundings(List<EntryFunding> a, List<EntryFunding> b) {
+      if (a.length != b.length) return false;
+      for (int index = 0; index < a.length; index++) {
+        if (a[index].accountId != b[index].accountId ||
+            a[index].memberId != b[index].memberId ||
+            _minor(a[index].amount) != _minor(b[index].amount)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    bool sameWallets(List<WalletSource> a, List<WalletSource> b) {
+      if (a.length != b.length) return false;
+      for (int index = 0; index < a.length; index++) {
+        if (a[index].sourceMemberId != b[index].sourceMemberId ||
+            a[index].payerMemberId != b[index].payerMemberId ||
+            _minor(a[index].amount) != _minor(b[index].amount)) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    return expected.id == actual.id &&
+        expected.type == actual.type &&
+        _minor(expected.amount) == _minor(actual.amount) &&
+        expected.category == actual.category &&
+        expected.occurredAt == actual.occurredAt &&
+        expected.note == actual.note &&
+        expected.accountId == actual.accountId &&
+        expected.toAccountId == actual.toAccountId &&
+        expected.outsideBudget == actual.outsideBudget &&
+        expected.initiatedByMemberId == actual.initiatedByMemberId &&
+        expected.recordedByMemberId == actual.recordedByMemberId &&
+        expected.visibility == actual.visibility &&
+        sameInts(expected.memberIds, actual.memberIds) &&
+        sameInts(expected.visibleMemberIds, actual.visibleMemberIds) &&
+        sameInts(expected.recorderIds, actual.recorderIds) &&
+        sameFundings(expected.fundings, actual.fundings) &&
+        sameWallets(expected.walletSources, actual.walletSources);
   }
 
   Future<int> _categoryId(

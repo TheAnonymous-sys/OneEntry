@@ -1,8 +1,10 @@
+import 'dart:io';
+
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
-  static const int schemaVersion = 10;
+  static const int schemaVersion = 11;
   static const String fileName = 'oneentry.db';
 
   AppDatabase({
@@ -25,6 +27,7 @@ class AppDatabase {
 
   Future<Database> _open() async {
     final String path = _path ?? p.join(await getDatabasesPath(), fileName);
+    await _createUpgradeProtection(path);
     return openDatabase(
       path,
       version: _version,
@@ -42,6 +45,7 @@ class AppDatabase {
         if (version >= 8) await _migrate7To8(db);
         if (version >= 9) await _migrate8To9(db);
         if (version >= 10) await _migrate9To10(db);
+        if (version >= 11) await _migrate10To11(db);
         if (_seedOnCreate) await _seed(db);
       },
       onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -83,6 +87,10 @@ class AppDatabase {
             await _migrate9To10(txn);
             version = 10;
           }
+          if (version < 11 && newVersion >= 11) {
+            await _migrate10To11(txn);
+            version = 11;
+          }
           if (version != newVersion) {
             throw StateError(
               'Missing database migration: $version → $newVersion',
@@ -97,6 +105,32 @@ class AppDatabase {
     final Database? db = _database;
     _database = null;
     await db?.close();
+  }
+
+  Future<void> _createUpgradeProtection(String path) async {
+    if (!await databaseExists(path)) return;
+    Database? probe;
+    try {
+      probe = await openReadOnlyDatabase(path);
+      final int oldVersion = await probe.getVersion();
+      if (oldVersion < 1 || oldVersion >= _version) return;
+      await probe.close();
+      probe = null;
+      final Directory directory = Directory(
+        p.join(p.dirname(path), 'oneentry_upgrade_backups'),
+      );
+      await directory.create(recursive: true);
+      final String stem =
+          'before_v${oldVersion}_to_v${_version}_${DateTime.now().millisecondsSinceEpoch}';
+      for (final String suffix in <String>['', '-wal', '-shm']) {
+        final File source = File('$path$suffix');
+        if (await source.exists()) {
+          await source.copy(p.join(directory.path, '$stem.db$suffix'));
+        }
+      }
+    } finally {
+      await probe?.close();
+    }
   }
 
   Future<void> _createVersion1(DatabaseExecutor db) async {
@@ -701,6 +735,38 @@ class AppDatabase {
       ON budgets(period)
       WHERE category_id IS NULL
     ''');
+  }
+
+  Future<void> _migrate10To11(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE data_repair_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        started_at INTEGER NOT NULL,
+        completed_at INTEGER,
+        status TEXT NOT NULL,
+        automatic INTEGER NOT NULL DEFAULT 0,
+        summary TEXT NOT NULL DEFAULT ''
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE data_repair_records (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        run_id INTEGER NOT NULL REFERENCES data_repair_runs(id) ON DELETE CASCADE,
+        fingerprint TEXT NOT NULL UNIQUE,
+        severity TEXT NOT NULL,
+        issue_code TEXT NOT NULL,
+        entity_type TEXT NOT NULL,
+        entity_id TEXT,
+        action TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        before_json TEXT,
+        after_json TEXT,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX idx_data_repair_records_run ON data_repair_records(run_id, id)',
+    );
   }
 
   Future<void> _migrate8To9(DatabaseExecutor db) async {

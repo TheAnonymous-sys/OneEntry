@@ -94,6 +94,7 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
 
+    expect(find.text('数据检查与修复'), findsOneWidget);
     expect(
       find.text('/data/user/0/com.junxu.yibi/databases/oneentry.db'),
       findsOneWidget,

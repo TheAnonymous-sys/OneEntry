@@ -70,4 +70,12 @@ void main() {
     );
     expect(controller.monthlyBudget, 3000);
   });
+
+  test('重新初始化后保留已查看的非当前月份预算缓存', () async {
+    final DateTime august = DateTime(2029, 8);
+    await controller.setMonthlyBudget(august, 500);
+    expect((await controller.loadBudgetMonth(august)).total, 500);
+    await controller.addAccount('another', 100, 'wallet');
+    expect(controller.budgetForMonth(august)?.total, 500);
+  });
 }
