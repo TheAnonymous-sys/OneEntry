@@ -7,6 +7,20 @@ import 'package:yibi/features/home/home_page.dart';
 import 'package:yibi/models/ledger_models.dart';
 import 'package:yibi/theme/app_theme.dart';
 
+class _HomeBudgetRepository extends LedgerRepository {
+  _HomeBudgetRepository() : super(AppDatabase());
+
+  @override
+  Future<BudgetMonthData> loadBudgetMonth(DateTime month) async =>
+      BudgetMonthData(
+        month: DateTime(month.year, month.month),
+        total: 5000,
+        categories: const <String, double>{},
+        members: const <int, double>{},
+        source: BudgetSource.monthly,
+      );
+}
+
 void main() {
   testWidgets('首页只显示手动记账按钮', (WidgetTester tester) async {
     final LedgerController controller = LedgerController(
@@ -88,6 +102,10 @@ void main() {
     );
 
     expect(find.text('跨年搜索目标'), findsNothing);
+    expect(
+      tester.getCenter(find.byTooltip('搜索')).dx,
+      lessThan(tester.getCenter(find.byTooltip('多选')).dx),
+    );
     await tester.tap(find.byIcon(Icons.search));
     await tester.pump();
     expect(find.text('共 2 笔'), findsOneWidget);
@@ -99,6 +117,12 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('共 1 笔'), findsOneWidget);
+    expect(find.byTooltip('多选'), findsOneWidget);
+    await tester.tap(find.byTooltip('多选'));
+    await tester.pump();
+    await tester.tap(find.text('跨年搜索目标'));
+    await tester.pump();
+    expect(find.text('已选 1 笔'), findsOneWidget);
   });
 
   testWidgets('首页有明确的多选图标入口', (WidgetTester tester) async {
@@ -129,7 +153,8 @@ void main() {
     await tester.tap(find.byTooltip('多选'));
     await tester.pumpAndSettle();
 
-    expect(find.text('条件'), findsOneWidget);
+    expect(find.text('条件'), findsNothing);
+    expect(find.byTooltip('按条件筛选'), findsOneWidget);
     expect(find.text('全选'), findsOneWidget);
     expect(find.text('本月预算 ¥0.00'), findsNothing);
     final Object? layoutException = tester.takeException();
@@ -146,10 +171,9 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(390, 844));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final LedgerController controller = LedgerController(
-      LedgerRepository(AppDatabase()),
-    );
+      _HomeBudgetRepository(),
+    )..initialized = true;
     addTearDown(controller.dispose);
-    controller.monthlyBudget = 5000;
     final DateTime now = DateTime.now();
     controller.entries.add(
       LedgerEntry(
@@ -178,9 +202,9 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    expect(find.text('本月预算 ¥5000.00'), findsOneWidget);
+    expect(find.text('${now.month}月预算 ¥5000.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

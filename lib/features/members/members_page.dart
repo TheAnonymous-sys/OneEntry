@@ -56,7 +56,7 @@ class _MembersPageState extends State<MembersPage> {
           title: _searching
               ? TextField(
                   controller: _search,
-                  autofocus: false,
+                  autofocus: true,
                   decoration: const InputDecoration(
                     hintText: '搜索成员',
                     isDense: true,
@@ -68,11 +68,14 @@ class _MembersPageState extends State<MembersPage> {
               : const Text('成员'),
           centerTitle: true,
           actions: <Widget>[
+            if (!_searching)
+              IconButton(
+                tooltip: '添加成员',
+                onPressed: () => _edit(context),
+                icon: const Icon(Icons.add),
+              ),
             IconButton(
-              onPressed: () => _edit(context),
-              icon: const Icon(Icons.add),
-            ),
-            IconButton(
+              tooltip: _searching ? '关闭搜索' : '搜索成员',
               onPressed: () => setState(() {
                 _searching = !_searching;
                 if (!_searching) _search.clear();
@@ -612,11 +615,12 @@ class _WalletsAndDebtsPageState extends State<_WalletsAndDebtsPage> {
               onPressed: _toggleSearch,
               icon: Icon(_searching ? Icons.close : Icons.search),
             ),
-            IconButton(
-              tooltip: _editing ? '完成编辑' : '编辑荷包',
-              onPressed: () => setState(() => _editing = !_editing),
-              icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
-            ),
+            if (!_searching)
+              IconButton(
+                tooltip: _editing ? '完成编辑' : '编辑荷包',
+                onPressed: () => setState(() => _editing = !_editing),
+                icon: Icon(_editing ? Icons.check : Icons.edit_outlined),
+              ),
           ],
         ),
         body: ListView(

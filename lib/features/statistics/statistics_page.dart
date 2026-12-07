@@ -357,6 +357,15 @@ class _StatisticsPageState extends State<StatisticsPage> {
             .subtract(const Duration(milliseconds: 1)),
       );
     }
+    if (_mode == 'day') {
+      final DateTime start = DateTime(anchor.year, anchor.month, anchor.day);
+      return (
+        start: start,
+        end: start
+            .add(const Duration(days: 1))
+            .subtract(const Duration(milliseconds: 1)),
+      );
+    }
     return (
       start: DateTime(anchor.year, anchor.month),
       end: DateTime(
@@ -379,6 +388,9 @@ class _StatisticsPageState extends State<StatisticsPage> {
   String _periodLabel(({DateTime start, DateTime end}) range) {
     if (_mode == 'year') return '${_anchor.year}年';
     if (_mode == 'month') return '${_anchor.year}年${_anchor.month}月';
+    if (_mode == 'day') {
+      return '${_anchor.year}年${_anchor.month}月${_anchor.day}日';
+    }
     return '${range.start.month}月${range.start.day}日—${range.end.month}月${range.end.day}日';
   }
 
@@ -387,7 +399,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
         ? DateTime(_anchor.year + direction, 1, 1)
         : _mode == 'month'
         ? DateTime(_anchor.year, _anchor.month + direction, 1)
-        : _anchor.add(Duration(days: 7 * direction));
+        : _anchor.add(Duration(days: (_mode == 'day' ? 1 : 7) * direction));
     _pointLabel = null;
   });
 
@@ -396,7 +408,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
         ? DateTime(_anchor.year + 1)
         : _mode == 'month'
         ? DateTime(_anchor.year, _anchor.month + 1)
-        : _anchor.add(const Duration(days: 7));
+        : _anchor.add(Duration(days: _mode == 'day' ? 1 : 7));
     return _range(next).start.isBefore(DateTime.now());
   }
 
@@ -409,7 +421,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
             initial: (
               year: _anchor.year,
               month: _mode == 'year' ? null : _anchor.month,
-              day: _mode == 'week' ? _anchor.day : null,
+              day: _mode == 'week' || _mode == 'day' ? _anchor.day : null,
             ),
           ),
         );
@@ -609,6 +621,7 @@ class _ModeTabs extends StatelessWidget {
         ButtonSegment(value: 'year', label: Text('年')),
         ButtonSegment(value: 'month', label: Text('月')),
         ButtonSegment(value: 'week', label: Text('周')),
+        ButtonSegment(value: 'day', label: Text('日')),
       ],
       selected: <String>{value},
       onSelectionChanged: (values) => onChanged(values.first),

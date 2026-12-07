@@ -205,10 +205,10 @@ void main() {
     await tester.tap(find.byTooltip('编辑预算'));
     await tester.pump();
 
-    expect(find.text('成员预算'), findsOneWidget);
+    expect(find.text('成员分类'), findsOneWidget);
     expect(find.textContaining('（可选）'), findsNothing);
-    expect(find.text('添加成员预算'), findsOneWidget);
-    expect(find.text('添加分类预算'), findsOneWidget);
+    expect(find.text('添加成员分类'), findsOneWidget);
+    expect(find.text('添加消费分类'), findsOneWidget);
     expect(find.text('还没有分类预算'), findsNothing);
   });
 }

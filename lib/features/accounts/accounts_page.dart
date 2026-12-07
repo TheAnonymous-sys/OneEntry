@@ -50,7 +50,7 @@ class _AccountsPageState extends State<AccountsPage> {
           title: _searching
               ? TextField(
                   controller: _search,
-                  autofocus: false,
+                  autofocus: true,
                   decoration: const InputDecoration(
                     hintText: '搜索账户',
                     isDense: true,
@@ -62,11 +62,14 @@ class _AccountsPageState extends State<AccountsPage> {
               : const Text('账户'),
           centerTitle: true,
           actions: <Widget>[
+            if (!_searching)
+              IconButton(
+                tooltip: '添加账户',
+                onPressed: () => _edit(context),
+                icon: const Icon(Icons.add),
+              ),
             IconButton(
-              onPressed: () => _edit(context),
-              icon: const Icon(Icons.add),
-            ),
-            IconButton(
+              tooltip: _searching ? '关闭搜索' : '搜索账户',
               onPressed: () => setState(() {
                 _searching = !_searching;
                 if (!_searching) _search.clear();

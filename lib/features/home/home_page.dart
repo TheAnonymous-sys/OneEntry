@@ -219,16 +219,15 @@ class _HomePageState extends State<HomePage> {
                     ),
               actions: <Widget>[
                 if (!_selecting) ...<Widget>[
-                  if (!_searching)
-                    IconButton(
-                      tooltip: '多选',
-                      onPressed: _startSelection,
-                      icon: const Icon(Icons.checklist_rounded),
-                    ),
                   IconButton(
                     tooltip: _searching ? '关闭搜索' : '搜索',
                     onPressed: _toggleSearch,
                     icon: Icon(_searching ? Icons.close : Icons.search),
+                  ),
+                  IconButton(
+                    tooltip: '多选',
+                    onPressed: _startSelection,
+                    icon: const Icon(Icons.checklist_rounded),
                   ),
                   IconButton(
                     tooltip: '设置',
@@ -689,10 +688,10 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(width: 4),
             Expanded(
-              child: TextButton.icon(
+              child: IconButton(
+                tooltip: '按条件筛选',
                 onPressed: () => _showSelectionFilter(periodEntries),
                 icon: const Icon(Icons.filter_alt_outlined, size: 20),
-                label: const Text('条件'),
               ),
             ),
             const SizedBox(width: 4),

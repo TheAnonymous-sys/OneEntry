@@ -1934,7 +1934,8 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                TextButton(
+                IconButton(
+                  tooltip: '完成',
                   onPressed: complete
                       ? () => Navigator.pop(
                           context,
@@ -1949,7 +1950,7 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                           ),
                         )
                       : null,
-                  child: const Text('完成'),
+                  icon: const Icon(Icons.check),
                 ),
               ],
             ),
@@ -2173,11 +2174,12 @@ class _FundingEditorSheetState extends State<_FundingEditorSheet> {
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 ),
-                TextButton(
+                IconButton(
+                  tooltip: '完成',
                   onPressed: complete
                       ? () => Navigator.pop(context, _result())
                       : null,
-                  child: const Text('完成'),
+                  icon: const Icon(Icons.check),
                 ),
               ],
             ),
@@ -2716,14 +2718,12 @@ class _MemberPickerSheetState extends State<_MemberPickerSheet> {
             _PickerSheetHeader(
               title: widget.title,
               onClose: () => Navigator.pop(context),
-              action: TextButton(
+              action: IconButton(
+                tooltip: _selectedIds.isEmpty
+                    ? '完成'
+                    : '完成，已选 ${_selectedIds.length} 人',
                 onPressed: () => Navigator.pop(context, _selectedIds),
-                child: Text(
-                  widget.singleSelection || _selectedIds.isEmpty
-                      ? '完成'
-                      : '完成 (${_selectedIds.length})',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
+                icon: const Icon(Icons.check),
               ),
             ),
             _PickerSearchField(

@@ -169,7 +169,7 @@ class _BudgetPageState extends State<BudgetPage> {
                 const Padding(
                   padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
                   child: Text(
-                    '成员预算',
+                    '成员分类',
                     style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
                   ),
                 ),
@@ -203,7 +203,7 @@ class _BudgetPageState extends State<BudgetPage> {
                   OutlinedButton.icon(
                     onPressed: () => _addMemberBudget(context),
                     icon: const Icon(Icons.person_add_alt_1_outlined),
-                    label: const Text('添加成员预算'),
+                    label: const Text('添加成员分类'),
                   ),
               ],
               if (data.isSet) ...<Widget>[
@@ -261,7 +261,7 @@ class _BudgetPageState extends State<BudgetPage> {
                   OutlinedButton.icon(
                     onPressed: () => _addCategory(context, _selectedMonth),
                     icon: const Icon(Icons.add),
-                    label: const Text('添加分类预算'),
+                    label: const Text('添加消费分类'),
                   ),
               ],
             ],

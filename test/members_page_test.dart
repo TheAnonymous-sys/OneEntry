@@ -79,6 +79,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('搜索成员'));
     await tester.pump();
+    expect(find.byTooltip('编辑荷包'), findsNothing);
     await tester.enterText(find.byType(TextField), '小明');
     await tester.pump();
     expect(find.text('小明的荷包'), findsOneWidget);

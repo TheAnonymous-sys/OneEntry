@@ -86,7 +86,8 @@ void main() {
     );
     expect(filteredMember, findsOneWidget);
     await tester.tap(filteredMember);
-    await tester.tap(find.text('完成'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('完成，已选 1 人'));
     await tester.pumpAndSettle();
     expect(find.text('B'), findsOneWidget);
 
@@ -326,13 +327,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('我').last);
     await tester.pump();
-    await tester.tap(find.text('完成 (1)'));
+    await tester.tap(find.byTooltip('完成，已选 1 人'));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('付款账户'));
     await tester.pumpAndSettle();
     expect(find.text('有一项超过可用资金'), findsNothing);
-    await tester.tap(find.text('完成'));
+    await tester.tap(find.byTooltip('完成'));
     await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
@@ -446,7 +447,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('我').last);
     await tester.pump();
-    await tester.tap(find.text('完成 (1)'));
+    await tester.tap(find.byTooltip('完成，已选 1 人'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();
@@ -491,7 +492,7 @@ void main() {
     await tester.tap(find.text('A').last);
     await tester.tap(find.text('B').last);
     await tester.pump();
-    await tester.tap(find.text('完成 (2)'));
+    await tester.tap(find.byTooltip('完成，已选 2 人'));
     await tester.pumpAndSettle();
 
     expect(find.text('分摊金额'), findsWidgets);
@@ -503,7 +504,7 @@ void main() {
     await tester.enterText(splitInputs.at(0), '3');
     await tester.enterText(splitInputs.at(1), '7');
     await tester.pump();
-    await tester.tap(find.text('完成'));
+    await tester.tap(find.byTooltip('完成'));
     await tester.pumpAndSettle();
     expect(find.text('自由填写'), findsOneWidget);
 
@@ -549,7 +550,7 @@ void main() {
     await tester.tap(find.text('A').last);
     await tester.tap(find.text('B').last);
     await tester.pump();
-    await tester.tap(find.text('完成 (2)'));
+    await tester.tap(find.byTooltip('完成，已选 2 人'));
     await tester.pumpAndSettle();
 
     expect(find.text('分摊金额'), findsNothing);
@@ -589,7 +590,7 @@ void main() {
     await tester.tap(find.text('A').last);
     await tester.tap(find.text('B').last);
     await tester.pump();
-    await tester.tap(find.text('完成 (2)'));
+    await tester.tap(find.byTooltip('完成，已选 2 人'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();
@@ -631,7 +632,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('A').last);
     await tester.pump();
-    await tester.tap(find.text('完成 (1)'));
+    await tester.tap(find.byTooltip('完成，已选 1 人'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('入账荷包'));
     await tester.pumpAndSettle();
