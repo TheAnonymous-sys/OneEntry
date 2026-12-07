@@ -45,6 +45,7 @@ class LedgerController extends ChangeNotifier {
   bool initialized = false;
 
   Future<void> initialize() async {
+    _invalidateBudgetCache();
     final LedgerSnapshot snapshot = await _repository.load(
       budgetMonth: budgetMonth,
     );
@@ -80,6 +81,7 @@ class LedgerController extends ChangeNotifier {
       ..addAll(snapshot.memberWallets);
     commonFund = snapshot.commonFund;
     monthlyBudget = snapshot.monthlyBudget;
+    _budgetMonths[_budgetKey(snapshot.budgetData.month)] = snapshot.budgetData;
     dailyReminderEnabled = snapshot.dailyReminderEnabled;
     dailyReminderHour = snapshot.dailyReminderHour;
     dailyReminderMinute = snapshot.dailyReminderMinute;
@@ -185,9 +187,7 @@ class LedgerController extends ChangeNotifier {
 
   Future<void> setAccountArchived(int id, bool archived) async {
     await _repository.setAccountArchived(id, archived);
-    accounts.firstWhere((LedgerAccount account) => account.id == id).archived =
-        archived;
-    notifyListeners();
+    await initialize();
   }
 
   Future<void> reorderAccounts(List<int> ids) async {
@@ -339,12 +339,15 @@ class LedgerController extends ChangeNotifier {
     double amount,
   ) async {
     final BudgetMonthData data = await loadBudgetMonth(month);
-    final double existing = data.categories[category] ?? 0;
-    final double nextTotal =
-        data.categories.values.fold(0.0, (sum, value) => sum + value) -
+    final int existing = _minor(data.categories[category] ?? 0);
+    final int nextTotal =
+        data.categories.values.fold<int>(
+          0,
+          (int sum, double value) => sum + _minor(value),
+        ) -
         existing +
-        amount;
-    if (nextTotal > (data.total ?? 0)) return false;
+        _minor(amount);
+    if (nextTotal > _minor(data.total ?? 0)) return false;
     await _repository.setCategoryBudget(month, category, amount);
     await loadBudgetMonth(month, force: true);
     return true;
@@ -352,6 +355,15 @@ class LedgerController extends ChangeNotifier {
 
   String _budgetKey(DateTime month) =>
       '${month.year}-${month.month.toString().padLeft(2, '0')}';
+
+  void _invalidateBudgetCache() {
+    for (final String key in _budgetLoadGenerations.keys.toList()) {
+      _budgetLoadGenerations[key] = _budgetLoadGenerations[key]! + 1;
+    }
+    _budgetMonths.clear();
+  }
+
+  int _minor(double amount) => (amount * 100).round();
 
   Future<void> addAccount(
     String name,

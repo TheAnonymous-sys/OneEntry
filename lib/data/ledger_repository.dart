@@ -36,6 +36,7 @@ class LedgerSnapshot {
     required this.memberDebts,
     required this.debtSettlements,
     required this.entries,
+    required this.budgetData,
     required this.monthlyBudget,
     required this.dailyReminderEnabled,
     required this.dailyReminderHour,
@@ -65,6 +66,7 @@ class LedgerSnapshot {
   final List<MemberDebt> memberDebts;
   final List<MemberDebtSettlement> debtSettlements;
   final List<LedgerEntry> entries;
+  final BudgetMonthData budgetData;
   final double monthlyBudget;
   final bool dailyReminderEnabled;
   final int dailyReminderHour;
@@ -269,17 +271,10 @@ class LedgerRepository {
             )
             .toList();
     final DateTime now = budgetMonth ?? DateTime.now();
-    final String period = '${now.year}-${now.month.toString().padLeft(2, '0')}';
-    final List<Map<String, Object?>> budgetRows = await db.query(
-      'budgets',
-      columns: <String>['amount_minor'],
-      where: 'period = ? AND category_id IS NULL',
-      whereArgs: <Object?>[period],
-      limit: 1,
+    final BudgetMonthData budgetData = await _loadBudgetMonth(
+      db,
+      DateTime(now.year, now.month),
     );
-    final double budget = budgetRows.isEmpty
-        ? 0
-        : (budgetRows.first['amount_minor'] as int) / 100;
     final Map<String, String> settings = <String, String>{
       for (final Map<String, Object?> row in await db.query('settings'))
         row['key'] as String: row['value'] as String,
@@ -297,29 +292,6 @@ class LedgerRepository {
     final double commonFund = walletRows.isEmpty
         ? 0
         : (walletRows.first['common_balance_minor'] as int) / 100;
-    final List<Map<String, Object?>> categoryBudgetRows = await db.rawQuery(
-      '''
-      SELECT c.name, b.amount_minor
-      FROM budgets b
-      JOIN categories c ON c.id = b.category_id
-      WHERE b.period = ?
-      ORDER BY c.sort_order, c.id
-      ''',
-      <Object?>[period],
-    );
-    final Map<String, double> categoryBudgets = <String, double>{
-      for (final Map<String, Object?> row in categoryBudgetRows)
-        row['name'] as String: (row['amount_minor'] as int) / 100,
-    };
-    final Map<int, double> memberBudgets = <int, double>{
-      for (final Map<String, Object?> row in await db.query(
-        'member_budgets',
-        columns: <String>['member_id', 'amount_minor'],
-        where: 'period = ?',
-        whereArgs: <Object?>[period],
-      ))
-        row['member_id'] as int: (row['amount_minor'] as int) / 100,
-    };
     final List<Map<String, Object?>> categoryRows = await db.query(
       'categories',
       columns: <String>['uuid', 'name', 'type', 'icon', 'member_id'],
@@ -338,14 +310,15 @@ class LedgerRepository {
       memberDebts: memberDebts,
       debtSettlements: debtSettlements,
       entries: entries,
-      monthlyBudget: budget,
+      budgetData: budgetData,
+      monthlyBudget: budgetData.total ?? 0,
       dailyReminderEnabled: settings['daily_reminder_enabled'] == '1',
       dailyReminderHour:
           int.tryParse(settings['daily_reminder_hour'] ?? '') ?? 20,
       dailyReminderMinute:
           int.tryParse(settings['daily_reminder_minute'] ?? '') ?? 0,
-      categoryBudgets: categoryBudgets,
-      memberBudgets: memberBudgets,
+      categoryBudgets: budgetData.categories,
+      memberBudgets: budgetData.members,
       recurringRules: ruleRows.map(_ruleFromRow).toList(),
       categories: categoryRows.map(_categoryFromRow).toList(),
       multiEnabled: settings['multi_enabled'] != '0',
@@ -851,32 +824,43 @@ class LedgerRepository {
   Future<void> deleteEntry(LedgerEntry entry) async {
     final Database db = await _appDatabase.database;
     await db.transaction((Transaction txn) async {
-      await _applyBalance(txn, entry, -1);
-      await _applyWalletBalances(txn, entry.type, entry.walletSources, -1);
-      final List<Map<String, Object?>> rows = await txn.query(
-        'transactions',
-        columns: <String>['uuid'],
-        where: 'id = ?',
-        whereArgs: <Object?>[entry.id],
-        limit: 1,
-      );
-      if (rows.isNotEmpty) {
-        await _insertHistory(
-          txn,
-          transactionId: entry.id,
-          transactionUuid: rows.first['uuid'] as String,
-          action: 'deleted',
-          actorMemberId: entry.recordedByMemberId,
-          summary: '删除账目 ¥${entry.amount.toStringAsFixed(2)}',
-          occurredAt: DateTime.now().millisecondsSinceEpoch,
-        );
-      }
-      await txn.delete(
-        'transactions',
-        where: 'id = ?',
-        whereArgs: <Object?>[entry.id],
-      );
+      await _deleteEntryInTransaction(txn, entry, summaryPrefix: '删除账目');
     });
+  }
+
+  Future<bool> _deleteEntryInTransaction(
+    Transaction txn,
+    LedgerEntry entry, {
+    required String summaryPrefix,
+  }) async {
+    final List<Map<String, Object?>> rows = await txn.query(
+      'transactions',
+      columns: <String>['uuid'],
+      where: 'id = ?',
+      whereArgs: <Object?>[entry.id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return false;
+    final List<WalletSource> walletSources = entry.walletSources.isNotEmpty
+        ? entry.walletSources
+        : _resolvedWalletSources(entry, _resolvedMemberShares(entry));
+    await _applyBalance(txn, entry, -1);
+    await _applyWalletBalances(txn, entry.type, walletSources, -1);
+    await _insertHistory(
+      txn,
+      transactionId: entry.id,
+      transactionUuid: rows.first['uuid'] as String,
+      action: 'deleted',
+      actorMemberId: entry.recordedByMemberId,
+      summary: '$summaryPrefix ¥${entry.amount.toStringAsFixed(2)}',
+      occurredAt: DateTime.now().millisecondsSinceEpoch,
+    );
+    await txn.delete(
+      'transactions',
+      where: 'id = ?',
+      whereArgs: <Object?>[entry.id],
+    );
+    return true;
   }
 
   Future<void> setAccountArchived(int id, bool archived) async {
@@ -1188,6 +1172,27 @@ class LedgerRepository {
           0;
       if (categoryTotal > _minor(amount)) {
         throw StateError('总预算不能小于该月分类预算合计');
+      }
+      final List<Map<String, Object?>> conflicts = await txn.rawQuery(
+        '''
+        SELECT b.period, SUM(b.amount_minor) AS category_total
+        FROM budgets b
+        WHERE b.category_id IS NOT NULL
+          AND b.period > ?
+          AND NOT EXISTS (
+            SELECT 1 FROM budgets explicit_total
+            WHERE explicit_total.period = b.period
+              AND explicit_total.category_id IS NULL
+          )
+        GROUP BY b.period
+        HAVING SUM(b.amount_minor) > ?
+        ORDER BY b.period
+        LIMIT 1
+        ''',
+        <Object?>[period, _minor(amount)],
+      );
+      if (conflicts.isNotEmpty) {
+        throw StateError('${conflicts.first['period']} 的分类预算合计超过新的重复总预算');
       }
       await txn.delete(
         'budget_total_rules',
@@ -1579,6 +1584,10 @@ class LedgerRepository {
             )
           : null;
       for (final LedgerEntry entry in entries) {
+        final bool rolesSupported =
+            entry.type == EntryType.expense || entry.type == EntryType.income;
+        final bool updatePayers = changePayers && rolesSupported;
+        final bool updateRecorders = changeRecorders && rolesSupported;
         final Map<String, Object?> values = <String, Object?>{
           'updated_at': now,
         };
@@ -1637,7 +1646,7 @@ class LedgerRepository {
             whereArgs: <Object?>[entry.id],
           );
         }
-        if (changePayers && entry.type != EntryType.adjustment) {
+        if (updatePayers) {
           final List<MemberShare> payerShares = _equalMemberShares(
             payerIds,
             _minor(entry.amount),
@@ -1694,7 +1703,7 @@ class LedgerRepository {
           );
           await _insertDebts(txn, entry.id, entry.type, nextSources);
         }
-        if (changeRecorders) {
+        if (updateRecorders) {
           await txn.delete(
             'transaction_recorders',
             where: 'transaction_id = ?',
@@ -1711,7 +1720,7 @@ class LedgerRepository {
             whereArgs: <Object?>[entry.id],
           );
         }
-        if (values.length > 1 || changePayers || changeRecorders) {
+        if (values.length > 1 || updatePayers || updateRecorders) {
           final List<Map<String, Object?>> uuidRows = await txn.query(
             'transactions',
             columns: <String>['uuid'],
@@ -1739,30 +1748,7 @@ class LedgerRepository {
     final Database db = await _appDatabase.database;
     await db.transaction((Transaction txn) async {
       for (final LedgerEntry entry in entries) {
-        await _applyBalance(txn, entry, -1);
-        final List<Map<String, Object?>> uuidRows = await txn.query(
-          'transactions',
-          columns: <String>['uuid'],
-          where: 'id = ?',
-          whereArgs: <Object?>[entry.id],
-          limit: 1,
-        );
-        if (uuidRows.isNotEmpty) {
-          await _insertHistory(
-            txn,
-            transactionId: entry.id,
-            transactionUuid: uuidRows.first['uuid'] as String,
-            action: 'deleted',
-            actorMemberId: entry.recordedByMemberId,
-            summary: '批量删除账目 ¥${entry.amount.toStringAsFixed(2)}',
-            occurredAt: DateTime.now().millisecondsSinceEpoch,
-          );
-        }
-        await txn.delete(
-          'transactions',
-          where: 'id = ?',
-          whereArgs: <Object?>[entry.id],
-        );
+        await _deleteEntryInTransaction(txn, entry, summaryPrefix: '批量删除账目');
       }
     });
   }
@@ -2017,14 +2003,20 @@ class LedgerRepository {
       throw const FormatException('不是一笔的完整备份');
     }
     final int sourceVersion = (backup['schemaVersion'] as num?)?.toInt() ?? 0;
+    if (sourceVersion < 1) {
+      throw const FormatException('备份缺少有效的数据库版本');
+    }
     if (sourceVersion > AppDatabase.schemaVersion) {
       throw FormatException(
         '备份版本 $sourceVersion 高于当前数据库版本 ${AppDatabase.schemaVersion}',
       );
     }
-    final Map<String, Object?> tables = Map<String, Object?>.from(
-      backup['tables'] as Map,
-    );
+    final Object? rawTables = backup['tables'];
+    if (rawTables is! Map) {
+      throw const FormatException('备份缺少数据表');
+    }
+    final Map<String, Object?> tables = Map<String, Object?>.from(rawTables);
+    _validateBackupTables(tables, sourceVersion);
     final Database db = await _appDatabase.database;
     await db.transaction((Transaction txn) async {
       for (final String table in <String>[
@@ -2064,6 +2056,74 @@ class LedgerRepository {
       if (sourceVersion < 7) await _backfillV7Tables(txn);
       if (sourceVersion < 8) await _backfillV8Tables(txn);
     });
+  }
+
+  void _validateBackupTables(Map<String, Object?> tables, int sourceVersion) {
+    final Set<String> required = <String>{
+      'accounts',
+      'members',
+      'categories',
+      'transactions',
+      'transaction_members',
+      'budgets',
+      'settings',
+      if (sourceVersion >= 2) ...<String>['recurring_rules', 'import_jobs'],
+      if (sourceVersion >= 6) ...<String>[
+        'account_funds',
+        'transaction_fundings',
+        'member_debts',
+      ],
+      if (sourceVersion >= 7) ...<String>[
+        'transaction_visible_members',
+        'member_budgets',
+        'member_debt_settlements',
+        'entry_history',
+      ],
+      if (sourceVersion >= 8) ...<String>[
+        'member_wallets',
+        'wallet_state',
+        'transaction_wallet_sources',
+        'transaction_recorders',
+      ],
+      if (sourceVersion >= 10) 'budget_total_rules',
+    };
+    for (final String table in required) {
+      if (!tables.containsKey(table) || tables[table] is! List) {
+        throw FormatException('备份缺少必需数据表：$table');
+      }
+    }
+    const Map<String, Set<String>> requiredColumns = <String, Set<String>>{
+      'accounts': <String>{'id', 'uuid', 'name', 'balance_minor'},
+      'members': <String>{'id', 'uuid', 'name'},
+      'categories': <String>{'id', 'uuid', 'name', 'type'},
+      'transactions': <String>{
+        'id',
+        'uuid',
+        'type',
+        'amount_minor',
+        'account_id',
+        'occurred_at',
+      },
+      'transaction_members': <String>{'transaction_id', 'member_id'},
+      'budgets': <String>{'period', 'amount_minor'},
+      'settings': <String>{'key', 'value'},
+    };
+    for (final MapEntry<String, Object?> table in tables.entries) {
+      final Object? value = table.value;
+      if (value is! List) {
+        throw FormatException('备份数据表格式错误：${table.key}');
+      }
+      for (final Object? rawRow in value) {
+        if (rawRow is! Map) {
+          throw FormatException('备份数据行格式错误：${table.key}');
+        }
+        final Set<String>? columns = requiredColumns[table.key];
+        if (columns != null &&
+            !columns.every((String column) => rawRow.containsKey(column))) {
+          throw FormatException('备份数据表缺少字段：${table.key}');
+        }
+      }
+    }
   }
 
   Future<void> _backfillV6Tables(DatabaseExecutor db) async {
