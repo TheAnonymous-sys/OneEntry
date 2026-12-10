@@ -114,7 +114,7 @@ jobs:
         run: |
           for apk in build/app/outputs/flutter-apk/app-*-${BUILD_MODE}.apk; do
             suffix="${apk##*/app-}"
-            mv "$apk" "$(dirname "$apk")/OneEntry-v${APP_VERSION}-build${GITHUB_RUN_NUMBER}-${suffix}"
+            mv "$apk" "$(dirname "$apk")/OneEntry-v${APP_VERSION}-${suffix}"
           done
 
       - name: Upload split APK artifacts
