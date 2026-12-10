@@ -207,4 +207,41 @@ void main() {
     expect(find.text('${now.month}月预算 ¥5000.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('余额调整记录不能滑动删除或加入批量选择', (WidgetTester tester) async {
+    final LedgerController controller =
+        LedgerController(LedgerRepository(AppDatabase()))
+          ..entries.add(
+            LedgerEntry(
+              id: 99,
+              type: EntryType.adjustment,
+              amount: 50,
+              category: '调整',
+              occurredAt: DateTime.now(),
+              note: '余额调整',
+              accountId: 1,
+              adjustmentDelta: 50,
+            ),
+          );
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomePage(
+          controller: controller,
+          onAddEntry: () {},
+          onEditEntry: (_) {},
+          onDeleteEntry: (_) {},
+          onOpenStatistics: () {},
+          onOpenSettings: () {},
+          onOpenAccounts: () {},
+          onOpenMembers: () {},
+          onOpenBudget: (_) {},
+        ),
+      ),
+    );
+    await tester.longPress(find.text('余额调整').first);
+    await tester.pump();
+    expect(find.textContaining('不能删除或批量修改'), findsOneWidget);
+    expect(find.textContaining('已选'), findsNothing);
+  });
 }

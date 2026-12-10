@@ -662,9 +662,12 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _selectionBar(List<LedgerEntry> periodEntries) {
+    final List<LedgerEntry> selectable = periodEntries
+        .where((entry) => entry.type != EntryType.adjustment)
+        .toList();
     final bool allSelected =
-        periodEntries.isNotEmpty &&
-        periodEntries.every((entry) => _selectedEntryIds.contains(entry.id));
+        selectable.isNotEmpty &&
+        selectable.every((entry) => _selectedEntryIds.contains(entry.id));
     final bool hasSelection = _selectedEntryIds.isNotEmpty;
     return Material(
       color: Theme.of(context).colorScheme.surface,
@@ -718,10 +721,16 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  void _enterSelection(LedgerEntry entry) => setState(() {
-    _selecting = true;
-    _selectedEntryIds.add(entry.id);
-  });
+  void _enterSelection(LedgerEntry entry) {
+    if (entry.type == EntryType.adjustment) {
+      _showAdjustmentProtected();
+      return;
+    }
+    setState(() {
+      _selecting = true;
+      _selectedEntryIds.add(entry.id);
+    });
+  }
 
   void _startSelection() => setState(() {
     _selecting = true;
@@ -733,32 +742,50 @@ class _HomePageState extends State<HomePage> {
     _selectedEntryIds.clear();
   });
 
-  void _toggleEntry(LedgerEntry entry) => setState(() {
-    if (!_selecting) _selecting = true;
-    if (!_selectedEntryIds.add(entry.id)) _selectedEntryIds.remove(entry.id);
-  });
+  void _toggleEntry(LedgerEntry entry) {
+    if (entry.type == EntryType.adjustment) {
+      _showAdjustmentProtected();
+      return;
+    }
+    setState(() {
+      if (!_selecting) _selecting = true;
+      if (!_selectedEntryIds.add(entry.id)) _selectedEntryIds.remove(entry.id);
+    });
+  }
 
   void _toggleEntries(List<LedgerEntry> entries) => setState(() {
-    final bool all = entries.every(
+    final List<LedgerEntry> selectable = entries
+        .where((entry) => entry.type != EntryType.adjustment)
+        .toList();
+    final bool all = selectable.every(
       (entry) => _selectedEntryIds.contains(entry.id),
     );
     if (all) {
-      _selectedEntryIds.removeAll(entries.map((entry) => entry.id));
+      _selectedEntryIds.removeAll(selectable.map((entry) => entry.id));
     } else {
-      _selectedEntryIds.addAll(entries.map((entry) => entry.id));
+      _selectedEntryIds.addAll(selectable.map((entry) => entry.id));
     }
   });
 
   void _toggleAll(List<LedgerEntry> entries) => setState(() {
+    final List<LedgerEntry> selectable = entries
+        .where((entry) => entry.type != EntryType.adjustment)
+        .toList();
     final bool all =
-        entries.isNotEmpty &&
-        entries.every((entry) => _selectedEntryIds.contains(entry.id));
+        selectable.isNotEmpty &&
+        selectable.every((entry) => _selectedEntryIds.contains(entry.id));
     if (all) {
-      _selectedEntryIds.removeAll(entries.map((entry) => entry.id));
+      _selectedEntryIds.removeAll(selectable.map((entry) => entry.id));
     } else {
-      _selectedEntryIds.addAll(entries.map((entry) => entry.id));
+      _selectedEntryIds.addAll(selectable.map((entry) => entry.id));
     }
   });
+
+  void _showAdjustmentProtected() {
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('余额调整记录用于保持账户历史一致，不能删除或批量修改')));
+  }
 
   List<LedgerEntry> get _selectedEntries => widget.controller.visibleEntries
       .where((entry) => _selectedEntryIds.contains(entry.id))
@@ -1333,6 +1360,10 @@ class _HomePageState extends State<HomePage> {
   Future<void> _batchDelete() async {
     final List<LedgerEntry> entries = _selectedEntries;
     if (entries.isEmpty) return;
+    if (entries.any((entry) => entry.type == EntryType.adjustment)) {
+      _showAdjustmentProtected();
+      return;
+    }
     final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
@@ -1771,8 +1802,8 @@ class _EntryTile extends StatelessWidget {
       child: SwipeActionTile(
         actionLabel: '删除',
         onAction: () => _confirmDelete(context),
-        leftSwipeEnabled: !selectionMode,
-        onSwipeRight: selectionMode ? onToggleSelection : null,
+        leftSwipeEnabled: !selectionMode && !adjustment,
+        onSwipeRight: selectionMode && !adjustment ? onToggleSelection : null,
         rightSwipeSelected: selected,
         onTap: selectionMode
             ? onToggleSelection
@@ -1783,7 +1814,13 @@ class _EntryTile extends StatelessWidget {
                 onEdit: onEdit,
                 onRepeat: onRepeat,
               ),
-        onLongPress: selectionMode ? onToggleSelection : onEnterSelection,
+        onLongPress: adjustment
+            ? () => ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('余额调整记录用于保持账户历史一致，不能删除或批量修改')),
+              )
+            : selectionMode
+            ? onToggleSelection
+            : onEnterSelection,
         child: Container(
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.surface,
