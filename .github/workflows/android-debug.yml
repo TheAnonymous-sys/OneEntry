@@ -109,11 +109,19 @@ jobs:
         shell: bash
         run: flutter build apk --${BUILD_MODE} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
 
+      - name: Rename APKs with version
+        shell: bash
+        run: |
+          for apk in build/app/outputs/flutter-apk/app-*-${BUILD_MODE}.apk; do
+            suffix="${apk##*/app-}"
+            mv "$apk" "$(dirname "$apk")/OneEntry-v${APP_VERSION}-build${GITHUB_RUN_NUMBER}-${suffix}"
+          done
+
       - name: Upload split APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: OneEntry-${{ env.BUILD_MODE }}-split-apks
-          path: build/app/outputs/flutter-apk/app-*-${{ env.BUILD_MODE }}.apk
+          path: build/app/outputs/flutter-apk/OneEntry-v*.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -127,6 +135,32 @@ jobs:
           body: |
             Version: ${{ env.APP_VERSION }}
             Build: ${{ github.run_number }}
+
+            # 一笔 OneEntry 0.4.0 更新公告
+
+            本次更新主要完善预算管理，并加强旧数据保护与账目一致性。
+
+            ## 预算管理
+            - 支持设置每月重复预算，也可以单独调整某个月的预算。
+            - 完善总预算与分类预算的金额校验。
+            - 修复切换月份、恢复备份等情况下预算显示未及时更新的问题。
+
+            ## 数据保护
+            - 数据库升级前自动保留保护副本。
+            - 新增“数据检查与修复”，可查看修复结果及需要核对的问题。
+            - 能可靠判断的异常自动修复；证据不足时保留原数据并提示核对。
+            - 加强备份完整性检查，恢复前展示备份摘要，减少误覆盖风险。
+
+            ## 问题修复与体验优化
+            - 修复部分删除、批量删除和组合付款场景下的账户及荷包余额问题。
+            - 加强旧版转账数据的升级与恢复兼容。
+            - 余额调整记录不再允许删除或批量修改，避免破坏余额历史。
+            - 改善部分中文语音金额的识别。
+            - 优化荷包选择、预算编辑、搜索和统计等交互。
+
+            更新前建议先导出一份完整备份。
+            如遇异常，欢迎在群内反馈操作步骤、应用版本及截图；请注意遮挡个人账目信息。
+
             Channel: ${{ env.RELEASE_CHANNEL_LABEL }}
             APK signing: ${{ env.BUILD_MODE }}
 
@@ -134,4 +168,4 @@ jobs:
             - `arm64-v8a`: most current Android phones and tablets
             - `armeabi-v7a`: older 32-bit Android devices
             - `x86_64`: Android emulators and x86 devices
-          files: build/app/outputs/flutter-apk/app-*-${{ env.BUILD_MODE }}.apk
+          files: build/app/outputs/flutter-apk/OneEntry-v*.apk
