@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:yibi/data/app_database.dart';
 import 'package:yibi/data/ledger_controller.dart';
 import 'package:yibi/data/ledger_repository.dart';
+import 'package:yibi/models/ledger_models.dart';
 
 void main() {
   setUpAll(() {
@@ -120,5 +121,55 @@ void main() {
     expect((await db.query('accounts')).single['balance_minor'], 35100);
     expect(await repository.dataRepairRecords(), isEmpty);
     expect(await db.query('data_repair_runs'), isEmpty);
+  });
+
+  test('孤立付款账户只记录警告且不阻止加载或改写余额', () async {
+    final Directory temp = Directory.systemTemp.createTempSync(
+      'repair_orphan_',
+    );
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final AppDatabase database = AppDatabase(
+      path: p.join(temp.path, 'oneentry.db'),
+      seedOnCreate: false,
+    );
+    addTearDown(database.close);
+    final LedgerRepository repository = LedgerRepository(database);
+    await repository.addAccount(name: '现金', openingBalance: 100);
+    final int accountId = (await repository.load()).accounts.single.id;
+    await repository.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 30,
+        category: '餐饮',
+        occurredAt: DateTime(2029, 1, 1),
+        note: '',
+        accountId: accountId,
+      ),
+    );
+    final Database db = await database.database;
+    final int transactionId =
+        (await db.query('transactions', columns: <String>['id'])).single['id']
+            as int;
+    await db.execute('PRAGMA foreign_keys = OFF');
+    await db.delete(
+      'transaction_fundings',
+      where: 'transaction_id = ?',
+      whereArgs: <Object?>[transactionId],
+    );
+    await db.insert('transaction_fundings', <String, Object?>{
+      'transaction_id': transactionId,
+      'account_id': 999,
+      'member_id': null,
+      'amount_minor': 3000,
+      'sort_order': 0,
+    });
+    await db.execute('PRAGMA foreign_keys = ON');
+
+    final DataHealthReport report = await repository.runDataHealthCheck();
+    final LedgerSnapshot loaded = await repository.load();
+    expect(report.warnings, greaterThanOrEqualTo(1));
+    expect(loaded.accounts.single.balance, 70);
+    expect(loaded.entries, hasLength(1));
   });
 }

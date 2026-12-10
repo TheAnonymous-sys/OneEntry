@@ -216,6 +216,42 @@ void main() {
     expect((await repository.load()).accounts.single.balance, 271);
   });
 
+  test('余额调整记录不能删除且余额保持不变', () async {
+    final LedgerAccount account = controller.accounts.single;
+    await controller.updateAccount(
+      account.id,
+      account.name,
+      350,
+      account.icon,
+      kind: account.kind,
+      creditLimit: account.creditLimit,
+    );
+    final LedgerEntry adjustment = controller.entries.singleWhere(
+      (LedgerEntry entry) => entry.type == EntryType.adjustment,
+    );
+    await expectLater(
+      controller.deleteEntry(adjustment),
+      throwsA(isA<StateError>()),
+    );
+    expect((await repository.load()).accounts.single.balance, 350);
+    expect(
+      (await repository.load()).entries.any(
+        (LedgerEntry entry) => entry.id == adjustment.id,
+      ),
+      isTrue,
+    );
+  });
+
+  test('仅重复预算的当前账本不能被空账本静默覆盖', () async {
+    final Map<String, Object?> emptyBackup = await controller.exportBackup();
+    await controller.setRecurringMonthlyBudget(month, 3000);
+    await expectLater(
+      controller.replaceFromBackup(emptyBackup),
+      throwsA(isA<StateError>()),
+    );
+    expect((await repository.loadBudgetMonth(month)).total, 3000);
+  });
+
   test('批量删除收入会撤销账户和入账荷包', () async {
     await controller.addMember('A', 0xff225588);
     final int memberId = controller.members.single.id;

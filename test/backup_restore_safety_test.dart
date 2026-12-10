@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:yibi/data/app_database.dart';
 import 'package:yibi/data/ledger_repository.dart';
+import 'package:yibi/models/ledger_models.dart';
 
 void main() {
   setUpAll(() {
@@ -108,5 +109,44 @@ void main() {
     );
     expect((await repository.load()).accounts.single.name, '原账户');
     expect((await repository.load()).accounts.single.balance, 123);
+  });
+
+  test('缺少付款明细的收支备份被拒绝且原账本不变', () async {
+    final Directory temp = Directory.systemTemp.createTempSync(
+      'backup_missing_funding_',
+    );
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final AppDatabase database = AppDatabase(
+      path: p.join(temp.path, 'target.db'),
+      seedOnCreate: false,
+    );
+    addTearDown(database.close);
+    final LedgerRepository repository = LedgerRepository(database);
+    await repository.addAccount(name: '原账户', openingBalance: 100);
+    await repository.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 30,
+        category: '餐饮',
+        occurredAt: DateTime(2029, 8, 1),
+        note: '',
+        accountId: (await repository.load()).accounts.single.id,
+      ),
+    );
+    final Map<String, Object?> backup = await repository.exportBackup();
+    final Map<String, Object?> tables = Map<String, Object?>.from(
+      backup['tables'] as Map,
+    );
+    tables['transaction_fundings'] = <Object?>[];
+    backup['tables'] = tables;
+
+    await expectLater(
+      repository.replaceFromBackup(backup),
+      throwsA(isA<FormatException>()),
+    );
+    final LedgerSnapshot current = await repository.load();
+    expect(current.accounts.single.balance, 70);
+    expect(current.entries, hasLength(1));
   });
 }

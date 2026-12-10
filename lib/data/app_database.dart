@@ -554,7 +554,7 @@ class AppDatabase {
       )
       SELECT id, account_id, NULL, amount_minor, 0
       FROM transactions
-      WHERE type IN ('expense', 'income') AND account_id IS NOT NULL
+      WHERE type IN ('expense', 'income', 'transfer') AND account_id IS NOT NULL
     ''');
   }
 

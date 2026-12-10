@@ -169,6 +169,14 @@ void expectMigratedFixture(LedgerSnapshot snapshot) {
   expect(snapshot.accounts, hasLength(2));
   expect(snapshot.members, hasLength(2));
   expect(snapshot.entries, hasLength(3));
+  expect(
+    snapshot.accounts.firstWhere((item) => item.name == '测试钱包').balance,
+    43,
+  );
+  expect(
+    snapshot.accounts.firstWhere((item) => item.name == '测试银行卡').balance,
+    32,
+  );
   expect(snapshot.commonFund, 75);
   expect(snapshot.memberWallets.values, everyElement(0));
   expect(

@@ -294,36 +294,85 @@ class LedgerRepository {
           for (final Map<String, Object?> account in accounts)
             account['id'] as int: account['opening_balance_minor'] as int,
         };
+        final Set<int> unreliableAccounts = <int>{};
         for (final Map<String, Object?> row in await txn.rawQuery('''
           SELECT t.type, t.account_id, t.to_account_id,
                  t.adjustment_delta_minor, f.account_id AS funding_account_id,
-                 f.amount_minor
+                 f.amount_minor, t.amount_minor AS transaction_amount_minor,
+                 t.id AS transaction_id
           FROM transactions t
           LEFT JOIN transaction_fundings f ON f.transaction_id = t.id
           ORDER BY t.id, f.sort_order
         ''')) {
           final String type = row['type'] as String;
           if (type == 'adjustment') {
-            expected.update(
-              row['account_id'] as int,
-              (int value) =>
-                  value + ((row['adjustment_delta_minor'] as int?) ?? 0),
+            final int accountId = row['account_id'] as int;
+            if (expected.containsKey(accountId)) {
+              expected.update(
+                accountId,
+                (int value) =>
+                    value + ((row['adjustment_delta_minor'] as int?) ?? 0),
+              );
+            } else {
+              unreliableAccounts.add(accountId);
+            }
+            continue;
+          }
+          if (row['funding_account_id'] == null) {
+            final int source = row['account_id'] as int;
+            if (type == 'transfer' &&
+                expected.containsKey(source) &&
+                row['to_account_id'] is int &&
+                expected.containsKey(row['to_account_id'] as int)) {
+              final int amount = row['transaction_amount_minor'] as int;
+              expected[source] = expected[source]! - amount;
+              final int target = row['to_account_id'] as int;
+              expected[target] = expected[target]! + amount;
+            } else {
+              unreliableAccounts.add(source);
+              await record(
+                severity: 'warning',
+                code: 'missing_transaction_funding',
+                entityType: 'transaction',
+                entityId: '${row['transaction_id']}',
+                action: 'needs_review',
+                reason: '账目缺少付款明细，已排除相关账户的自动余额重建',
+                before: row,
+              );
+            }
+            continue;
+          }
+          final int source = row['funding_account_id'] as int;
+          final int amount = row['amount_minor'] as int;
+          if (!expected.containsKey(source)) {
+            unreliableAccounts.add(source);
+            unreliableAccounts.add(row['account_id'] as int);
+            await record(
+              severity: 'warning',
+              code: 'orphan_transaction_funding',
+              entityType: 'transaction',
+              entityId: '${row['transaction_id']}',
+              action: 'needs_review',
+              reason: '付款明细引用不存在的账户，已跳过自动余额重建',
+              before: row,
             );
             continue;
           }
-          if (row['funding_account_id'] == null) continue;
-          final int source = row['funding_account_id'] as int;
-          final int amount = row['amount_minor'] as int;
           if (type == 'expense') expected[source] = expected[source]! - amount;
           if (type == 'income') expected[source] = expected[source]! + amount;
           if (type == 'transfer') {
             expected[source] = expected[source]! - amount;
             final int? target = row['to_account_id'] as int?;
-            if (target != null) expected[target] = expected[target]! + amount;
+            if (target != null && expected.containsKey(target)) {
+              expected[target] = expected[target]! + amount;
+            } else if (target != null) {
+              unreliableAccounts.add(source);
+            }
           }
         }
         for (final Map<String, Object?> account in accounts) {
           final int id = account['id'] as int;
+          if (unreliableAccounts.contains(id)) continue;
           final int actual = account['balance_minor'] as int;
           final int rebuilt = expected[id]!;
           if (actual == rebuilt) continue;
@@ -1292,6 +1341,9 @@ class LedgerRepository {
     );
     if (rows.isEmpty) return false;
     final LedgerEntry current = (await _entryById(txn, entry.id))!;
+    if (current.type == EntryType.adjustment) {
+      throw StateError('余额调整记录用于保持账户历史一致，不能删除');
+    }
     final List<WalletSource> walletSources = current.walletSources.isNotEmpty
         ? current.walletSources
         : _resolvedWalletSources(current, _resolvedMemberShares(current));
@@ -2524,6 +2576,10 @@ class LedgerRepository {
         (Sqflite.firstIntValue(
               await db.rawQuery('SELECT COUNT(*) FROM budgets'),
             ) ??
+            0) +
+        (Sqflite.firstIntValue(
+              await db.rawQuery('SELECT COUNT(*) FROM budget_total_rules'),
+            ) ??
             0);
     if (summary.emptyLedger && currentContent > 0 && !allowEmptyOverwrite) {
       throw StateError('空账本将覆盖当前数据，需要再次确认');
@@ -2678,6 +2734,58 @@ class LedgerRepository {
         }
       }
     }
+    if (sourceVersion >= 6) {
+      final Set<int> accountIds = (tables['accounts'] as List)
+          .map((Object? row) => (row as Map)['id'] as int)
+          .toSet();
+      final Map<int, List<Map<String, Object?>>> fundings =
+          <int, List<Map<String, Object?>>>{};
+      for (final Object? raw in tables['transaction_fundings'] as List) {
+        final Map<String, Object?> row = Map<String, Object?>.from(raw as Map);
+        fundings
+            .putIfAbsent(
+              row['transaction_id'] as int,
+              () => <Map<String, Object?>>[],
+            )
+            .add(row);
+      }
+      for (final Object? raw in tables['transactions'] as List) {
+        final Map<String, Object?> row = Map<String, Object?>.from(raw as Map);
+        final String type = row['type'] as String;
+        if (type == 'adjustment') continue;
+        final int transactionId = row['id'] as int;
+        final List<Map<String, Object?>> rows =
+            fundings[transactionId] ?? const <Map<String, Object?>>[];
+        if (rows.isEmpty && type == 'transfer') {
+          final int? source = row['account_id'] as int?;
+          final int? target = row['to_account_id'] as int?;
+          if (source == null ||
+              target == null ||
+              !accountIds.contains(source) ||
+              !accountIds.contains(target)) {
+            throw FormatException('转账 $transactionId 缺少有效的来源或目标账户');
+          }
+          continue;
+        }
+        if (rows.isEmpty) {
+          throw FormatException('账目 $transactionId 缺少付款明细');
+        }
+        final int total = rows.fold<int>(
+          0,
+          (int sum, Map<String, Object?> funding) =>
+              sum + (funding['amount_minor'] as int),
+        );
+        if (total != row['amount_minor']) {
+          throw FormatException('账目 $transactionId 的付款明细金额不完整');
+        }
+        if (rows.any(
+          (Map<String, Object?> funding) =>
+              !accountIds.contains(funding['account_id']),
+        )) {
+          throw FormatException('账目 $transactionId 的付款明细引用不存在的账户');
+        }
+      }
+    }
   }
 
   Future<void> _backfillV6Tables(DatabaseExecutor db) async {
@@ -2700,7 +2808,7 @@ class LedgerRepository {
       )
       SELECT id, account_id, NULL, amount_minor, 0
       FROM transactions
-      WHERE type IN ('expense', 'income')
+      WHERE type IN ('expense', 'income', 'transfer')
         AND account_id IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM transaction_fundings f
