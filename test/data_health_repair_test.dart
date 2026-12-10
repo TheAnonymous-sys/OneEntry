@@ -220,6 +220,58 @@ void main() {
     );
   });
 
+  test('组合付款全部缺失明细时保留所有账户余额', () async {
+    final Directory temp = Directory.systemTemp.createTempSync(
+      'repair_split_all_missing_',
+    );
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final AppDatabase database = AppDatabase(
+      path: p.join(temp.path, 'oneentry.db'),
+      seedOnCreate: false,
+    );
+    addTearDown(database.close);
+    final LedgerRepository repository = LedgerRepository(database);
+    await repository.addAccount(name: 'A', openingBalance: 100);
+    await repository.addAccount(name: 'B', openingBalance: 100);
+    final List<LedgerAccount> accounts = (await repository.load()).accounts;
+    await repository.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 30,
+        category: '餐饮',
+        occurredAt: DateTime(2029, 1, 1),
+        note: '',
+        accountId: accounts.first.id,
+        fundings: <EntryFunding>[
+          EntryFunding(accountId: accounts.first.id, amount: 10),
+          EntryFunding(accountId: accounts.last.id, amount: 20),
+        ],
+      ),
+    );
+    final Database db = await database.database;
+    await db.delete('transaction_fundings');
+    await db.delete(
+      'settings',
+      where: 'key = ?',
+      whereArgs: <Object?>['data_health_v11_completed'],
+    );
+    final LedgerSnapshot loaded = await repository.load();
+    expect(
+      <String, double>{
+        for (final account in loaded.accounts) account.name: account.balance,
+      },
+      <String, double>{'A': 90, 'B': 80},
+    );
+    expect(
+      (await repository.dataRepairRecords()).any(
+        (DataRepairRecord record) =>
+            record.issueCode == 'missing_transaction_funding',
+      ),
+      isTrue,
+    );
+  });
+
   test('孤立转账付款账户同时保护来源与目标余额', () async {
     final Directory temp = Directory.systemTemp.createTempSync(
       'repair_transfer_orphan_',

@@ -349,7 +349,7 @@ class LedgerRepository {
               final int target = row['to_account_id'] as int;
               expected[target] = expected[target]! + amount;
             } else {
-              unreliableAccounts.add(source);
+              unreliableAccounts.addAll(expected.keys);
               await record(
                 severity: 'warning',
                 code: 'missing_transaction_funding',
