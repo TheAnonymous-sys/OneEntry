@@ -15,10 +15,11 @@ class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         NotificationScheduler.createChannel(context)
         when (intent.action) {
-            NotificationScheduler.ACTION_DAILY -> try {
+            NotificationScheduler.ACTION_DAILY,
+            NotificationScheduler.ACTION_DAILY_FALLBACK -> try {
                 NotificationScheduler.recordDailyDelivery(
                     context,
-                    notifyDaily(context),
+                    NotificationScheduler.shouldShowDaily(context) && notifyDaily(context),
                 )
             } finally {
                 NotificationScheduler.scheduleNextDaily(context)

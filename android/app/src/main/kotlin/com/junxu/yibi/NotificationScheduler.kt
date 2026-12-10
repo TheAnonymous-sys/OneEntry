@@ -11,6 +11,7 @@ import java.util.Calendar
 
 object NotificationScheduler {
     const val ACTION_DAILY = "com.junxu.yibi.DAILY_REMINDER"
+    const val ACTION_DAILY_FALLBACK = "com.junxu.yibi.DAILY_REMINDER_FALLBACK"
     const val ACTION_RECURRING = "com.junxu.yibi.RECURRING_REMINDER"
     const val CHANNEL_ID = "ledger_reminders"
     private const val PREFS = "oneentry_reminders"
@@ -59,11 +60,19 @@ object NotificationScheduler {
             .putInt("daily_minute", minute.coerceIn(0, 59))
         val alarm = context.getSystemService(AlarmManager::class.java)
         val pending = pendingIntent(context, ACTION_DAILY, 2101)
+        val fallback = pendingIntent(context, ACTION_DAILY_FALLBACK, 2103)
         alarm.cancel(pending)
+        alarm.cancel(fallback)
         if (enabled) {
             val next = nextTime(hour, minute)
             editor.putLong("next_daily_at", next)
             setOneShot(alarm, next, pending)
+            alarm.setInexactRepeating(
+                AlarmManager.RTC_WAKEUP,
+                next + 10 * 60 * 1000L,
+                AlarmManager.INTERVAL_DAY,
+                fallback,
+            )
         } else {
             editor.remove("next_daily_at")
         }
@@ -94,6 +103,16 @@ object NotificationScheduler {
                 if (shown) putLong("last_daily_shown_at", now)
             }
             .apply()
+    }
+
+    fun shouldShowDaily(context: Context): Boolean {
+        val lastShown = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong("last_daily_shown_at", 0L)
+        if (lastShown <= 0L) return true
+        val last = Calendar.getInstance().apply { timeInMillis = lastShown }
+        val now = Calendar.getInstance()
+        return last.get(Calendar.YEAR) != now.get(Calendar.YEAR) ||
+            last.get(Calendar.DAY_OF_YEAR) != now.get(Calendar.DAY_OF_YEAR)
     }
 
     fun dailyStatus(context: Context): Map<String, Long> {

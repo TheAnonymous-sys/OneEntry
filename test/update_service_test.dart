@@ -79,14 +79,30 @@ void main() {
       expect(UpdateService.isNewer(latest: same, current: current), isFalse);
     });
 
-    test('缺少构建号时拒绝无法比较的发布信息', () {
-      expect(
-        () => UpdateService.parseRelease(<String, Object?>{
-          'tag_name': 'v0.2.0',
+    test('缺少构建号时使用语义版本比较', () {
+      final GitHubReleaseInfo release = UpdateService.parseRelease(
+        <String, Object?>{
+          'tag_name': 'v0.4.0',
           'html_url': UpdateService.releasesUrl,
           'body': '没有构建号',
-        }),
-        throwsFormatException,
+        },
+      );
+      expect(release.build, 0);
+      expect(release.versionName, '0.4.0');
+      expect(release.label, '0.4.0');
+      expect(
+        UpdateService.isNewer(
+          latest: release,
+          current: const AppVersionInfo(name: '0.3.0', build: 63),
+        ),
+        isTrue,
+      );
+      expect(
+        UpdateService.isNewer(
+          latest: release,
+          current: const AppVersionInfo(name: '0.4.0', build: 63),
+        ),
+        isFalse,
       );
     });
   });
