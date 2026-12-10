@@ -172,4 +172,97 @@ void main() {
     expect(loaded.accounts.single.balance, 70);
     expect(loaded.entries, hasLength(1));
   });
+
+  test('组合付款仅缺部分明细时保留所有账户余额', () async {
+    final Directory temp = Directory.systemTemp.createTempSync('repair_split_');
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final AppDatabase database = AppDatabase(
+      path: p.join(temp.path, 'oneentry.db'),
+      seedOnCreate: false,
+    );
+    addTearDown(database.close);
+    final LedgerRepository repository = LedgerRepository(database);
+    await repository.addAccount(name: 'A', openingBalance: 100);
+    await repository.addAccount(name: 'B', openingBalance: 100);
+    final List<LedgerAccount> accounts = (await repository.load()).accounts;
+    await repository.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 30,
+        category: '餐饮',
+        occurredAt: DateTime(2029, 1, 1),
+        note: '',
+        accountId: accounts.first.id,
+        fundings: <EntryFunding>[
+          EntryFunding(accountId: accounts.first.id, amount: 10),
+          EntryFunding(accountId: accounts.last.id, amount: 20),
+        ],
+      ),
+    );
+    final Database db = await database.database;
+    await db.delete(
+      'transaction_fundings',
+      where: 'account_id = ?',
+      whereArgs: <Object?>[accounts.last.id],
+    );
+    await db.delete(
+      'settings',
+      where: 'key = ?',
+      whereArgs: <Object?>['data_health_v11_completed'],
+    );
+    final LedgerSnapshot loaded = await repository.load();
+    expect(
+      <String, double>{
+        for (final account in loaded.accounts) account.name: account.balance,
+      },
+      <String, double>{'A': 90, 'B': 80},
+    );
+  });
+
+  test('孤立转账付款账户同时保护来源与目标余额', () async {
+    final Directory temp = Directory.systemTemp.createTempSync(
+      'repair_transfer_orphan_',
+    );
+    addTearDown(() => temp.deleteSync(recursive: true));
+    final AppDatabase database = AppDatabase(
+      path: p.join(temp.path, 'oneentry.db'),
+      seedOnCreate: false,
+    );
+    addTearDown(database.close);
+    final LedgerRepository repository = LedgerRepository(database);
+    await repository.addAccount(name: 'A', openingBalance: 100);
+    await repository.addAccount(name: 'B', openingBalance: 100);
+    final List<LedgerAccount> accounts = (await repository.load()).accounts;
+    await repository.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.transfer,
+        amount: 30,
+        category: '转账',
+        occurredAt: DateTime(2029, 1, 1),
+        note: '',
+        accountId: accounts.first.id,
+        toAccountId: accounts.last.id,
+      ),
+    );
+    final Database db = await database.database;
+    await db.execute('PRAGMA foreign_keys = OFF');
+    await db.update('transaction_fundings', <String, Object?>{
+      'account_id': 999,
+    });
+    await db.execute('PRAGMA foreign_keys = ON');
+    await db.delete(
+      'settings',
+      where: 'key = ?',
+      whereArgs: <Object?>['data_health_v11_completed'],
+    );
+    final LedgerSnapshot loaded = await repository.load();
+    expect(
+      <String, double>{
+        for (final account in loaded.accounts) account.name: account.balance,
+      },
+      <String, double>{'A': 70, 'B': 130},
+    );
+  });
 }
