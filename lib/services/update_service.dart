@@ -27,8 +27,10 @@ class GitHubReleaseInfo {
   final String? versionName;
   final String? notes;
 
-  String get label =>
-      versionName == null ? 'Build $build' : '$versionName · Build $build';
+  String get label {
+    if (versionName == null) return 'Build $build';
+    return build > 0 ? '$versionName · Build $build' : versionName!;
+  }
 }
 
 abstract final class AppInfoService {
@@ -142,9 +144,10 @@ abstract final class UpdateService {
   static GitHubReleaseInfo parseRelease(Map<String, Object?> json) {
     final String tag = json['tag_name'] as String? ?? '';
     final String body = json['body'] as String? ?? '';
-    final int? build = parseBuildNumber(tag) ?? parseBuildNumber(body);
-    if (build == null) {
-      throw const FormatException('发布信息中没有构建号');
+    final int? build = parseBuildNumber(tag) ?? _bodyBuild(body);
+    final String? versionName = parseVersionName(tag) ?? _bodyVersion(body);
+    if (build == null && versionName == null) {
+      throw const FormatException('发布信息中没有版本号或构建号');
     }
     final String rawUrl = json['html_url'] as String? ?? '';
     final Uri? uri = Uri.tryParse(rawUrl);
@@ -155,16 +158,11 @@ abstract final class UpdateService {
         segments.length >= 2 &&
         _repositoryOwners.contains(segments[0]) &&
         segments[1] == 'OneEntry';
-    final RegExpMatch? versionMatch = RegExp(
-      r'^\s*version\s*[:：]\s*v?([^\s]+)\s*$',
-      caseSensitive: false,
-      multiLine: true,
-    ).firstMatch(body);
     return GitHubReleaseInfo(
-      build: build,
+      build: build ?? 0,
       releaseUrl: safeUrl ? rawUrl : releasesUrl,
       tag: tag,
-      versionName: versionMatch?.group(1),
+      versionName: versionName,
       notes: body.trim().isEmpty ? null : body.trim(),
     );
   }
@@ -181,32 +179,78 @@ abstract final class UpdateService {
         segments[2] == 'releases' &&
         segments[3] == 'tag';
     if (!safeUrl) throw const FormatException('无效的 GitHub 发布地址');
-    final String tag = Uri.decodeComponent(segments[4]);
+    final String tag = segments[4];
     final int? build = parseBuildNumber(tag);
-    if (build == null) throw const FormatException('发布标签中没有构建号');
+    final String? versionName = parseVersionName(tag);
+    if (build == null && versionName == null) {
+      throw const FormatException('发布标签中没有版本号或构建号');
+    }
     return GitHubReleaseInfo(
-      build: build,
+      build: build ?? 0,
       releaseUrl: uri.toString(),
       tag: tag,
+      versionName: versionName,
     );
   }
 
   static int? parseBuildNumber(String value) {
-    final RegExpMatch? tagMatch = RegExp(
-      r'(?:release|debug)-build-(\d+)',
+    final RegExpMatch? match = RegExp(
+      r'^(?:release|debug|preview)-build-(\d+)$',
       caseSensitive: false,
-    ).firstMatch(value);
-    if (tagMatch != null) return int.parse(tagMatch.group(1)!);
-    final RegExpMatch? bodyMatch = RegExp(
+    ).firstMatch(value.trim());
+    if (match != null) return int.tryParse(match.group(1)!);
+    return _bodyBuild(value);
+  }
+
+  static int? _bodyBuild(String body) {
+    final RegExpMatch? match = RegExp(
       r'^\s*build\s*[:：#]?\s*(\d+)\s*$',
       caseSensitive: false,
       multiLine: true,
-    ).firstMatch(value);
-    return bodyMatch == null ? null : int.parse(bodyMatch.group(1)!);
+    ).firstMatch(body);
+    return match == null ? null : int.tryParse(match.group(1)!);
+  }
+
+  static String? _bodyVersion(String body) {
+    return RegExp(
+      r'^\s*version\s*[:：]\s*v?([0-9]+(?:\.[0-9]+){1,3})\s*$',
+      caseSensitive: false,
+      multiLine: true,
+    ).firstMatch(body)?.group(1);
+  }
+
+  static String? parseVersionName(String value) {
+    return RegExp(
+      r'^(?:oneentry[-_])?v?([0-9]+(?:\.[0-9]+){1,3})(?:\+\d+)?$',
+      caseSensitive: false,
+    ).firstMatch(value.trim())?.group(1);
+  }
+
+  static int _compareVersions(String left, String right) {
+    int part(String value) =>
+        int.tryParse(RegExp(r'^\d+').firstMatch(value)?.group(0) ?? '') ?? 0;
+    final List<int> a = left.split('.').map(part).toList();
+    final List<int> b = right.split('.').map(part).toList();
+    for (
+      int index = 0;
+      index < (a.length > b.length ? a.length : b.length);
+      index++
+    ) {
+      final int av = index < a.length ? a[index] : 0;
+      final int bv = index < b.length ? b[index] : 0;
+      if (av != bv) return av.compareTo(bv);
+    }
+    return 0;
   }
 
   static bool isNewer({
     required GitHubReleaseInfo latest,
     required AppVersionInfo current,
-  }) => latest.build > current.build;
+  }) {
+    if (latest.build > 0 && current.build > 0) {
+      return latest.build > current.build;
+    }
+    final String? version = latest.versionName;
+    return version != null && _compareVersions(version, current.name) > 0;
+  }
 }

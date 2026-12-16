@@ -283,6 +283,9 @@ void main() {
     expect(find.text('选择付款账户'), findsOneWidget);
     expect(find.text('已分配 ¥2.00'), findsOneWidget);
     expect(find.text('添加账户'), findsNothing);
+    expect(find.text('更换'), findsNothing);
+    expect(find.byTooltip('关闭'), findsOneWidget);
+    expect(find.text('取消'), findsNothing);
   });
 
   testWidgets('组合付款可自动补足并保存预算外账目', (WidgetTester tester) async {

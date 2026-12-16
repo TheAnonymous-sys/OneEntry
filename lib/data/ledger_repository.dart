@@ -1850,7 +1850,7 @@ class LedgerRepository {
     await db.transaction((Transaction txn) async {
       final List<Map<String, Object?>> rows = await txn.query(
         'accounts',
-        columns: <String>['balance_minor'],
+        columns: <String>['balance_minor', 'archived_at'],
         where: 'id = ?',
         whereArgs: <Object?>[id],
         limit: 1,
@@ -1873,7 +1873,8 @@ class LedgerRepository {
         whereArgs: <Object?>[id],
       );
       final int delta = nextMinor - oldMinor;
-      if (delta != 0 && active) {
+      if (delta == 0) return;
+      if (active) {
         final List<Map<String, Object?>> walletRows = await txn.query(
           'wallet_state',
           columns: <String>['common_balance_minor'],
@@ -1886,21 +1887,22 @@ class LedgerRepository {
           'common_balance_minor': common + delta,
           'updated_at': now,
         }, where: 'id = 1');
-        await txn.insert('transactions', <String, Object?>{
-          'uuid': _uuid('adjustment', now),
-          'type': EntryType.adjustment.name,
-          'amount_minor': delta.abs(),
-          'adjustment_delta_minor': delta,
-          'account_id': id,
-          'occurred_at': now,
-          'local_date': _dateKey(DateTime.now()),
-          'timezone': DateTime.now().timeZoneName,
-          'note':
-              '$name账户余额由 ¥${(oldMinor / 100).toStringAsFixed(2)} 变更为 ¥${balance.toStringAsFixed(2)}',
-          'created_at': now,
-          'updated_at': now,
-        });
       }
+      // Archived balances stay outside the wallet, but must remain rebuildable.
+      await txn.insert('transactions', <String, Object?>{
+        'uuid': _uuid('adjustment', now),
+        'type': EntryType.adjustment.name,
+        'amount_minor': delta.abs(),
+        'adjustment_delta_minor': delta,
+        'account_id': id,
+        'occurred_at': now,
+        'local_date': _dateKey(DateTime.now()),
+        'timezone': DateTime.now().timeZoneName,
+        'note':
+            '$name账户余额由 ¥${(oldMinor / 100).toStringAsFixed(2)} 变更为 ¥${balance.toStringAsFixed(2)}',
+        'created_at': now,
+        'updated_at': now,
+      });
     });
   }
 

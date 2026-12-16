@@ -210,7 +210,7 @@ class _BudgetPageState extends State<BudgetPage> {
                 const Padding(
                   padding: EdgeInsets.fromLTRB(4, 16, 4, 8),
                   child: Text(
-                    '消费分类',
+                    '分类预算',
                     style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
                   ),
                 ),
@@ -973,10 +973,7 @@ class _BudgetHero extends StatelessWidget {
                   ),
                   if (isSet)
                     Expanded(
-                      child: _Value(
-                        label: editing ? '当月预算 ›' : '当月预算',
-                        value: budget!,
-                      ),
+                      child: _Value(label: '当月预算', value: budget!),
                     ),
                 ],
               ),

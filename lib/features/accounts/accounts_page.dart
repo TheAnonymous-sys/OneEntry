@@ -448,7 +448,9 @@ class _AccountsPageState extends State<AccountsPage> {
                           Align(
                             alignment: Alignment.centerLeft,
                             child: Text(
-                              '余额调整会同步公共资金；若减少额超过公共资金，请先到“荷包与往来”重新分配。',
+                              account.archived
+                                  ? '归档期间调整余额不会改变公共资金，恢复账户时按新余额计入。'
+                                  : '余额调整会同步公共资金；若减少额超过公共资金，请先到“荷包与往来”重新分配。',
                               style: TextStyle(
                                 fontSize: 12,
                                 height: 1.4,
@@ -566,28 +568,35 @@ class _AccountDetailPage extends StatelessWidget {
       final List<LedgerEntry> entries = controller.visibleEntries
           .where(
             (entry) =>
-                entry.accountId == accountId ||
+                (entry.fundings.isEmpty && entry.accountId == accountId) ||
                 entry.toAccountId == accountId ||
                 entry.fundings.any(
                   (EntryFunding funding) => funding.accountId == accountId,
                 ),
           )
           .toList();
-      double accountAmount(LedgerEntry entry) {
-        if (entry.fundings.isNotEmpty) {
-          return entry.fundings
-              .where((EntryFunding item) => item.accountId == accountId)
-              .fold(0, (double sum, EntryFunding item) => sum + item.amount);
-        }
-        return entry.accountId == accountId ? entry.amount : 0;
+      final Map<int, int> deltas = <int, int>{};
+      final Map<int, int> balances = <int, int>{};
+      int balance = _cents(account.balance);
+      // The repository orders by occurred_at DESC, id DESC. Each row shows
+      // the balance immediately after that transaction, before reversing it.
+      for (final LedgerEntry entry in entries) {
+        final int delta = _accountDelta(entry, accountId);
+        deltas[entry.id] = delta;
+        balances[entry.id] = balance;
+        balance -= delta;
       }
 
-      final double income = entries
-          .where((entry) => entry.type == EntryType.income)
-          .fold(0, (sum, entry) => sum + accountAmount(entry));
-      final double expense = entries
-          .where((entry) => entry.type == EntryType.expense)
-          .fold(0, (sum, entry) => sum + accountAmount(entry));
+      double total(List<LedgerEntry> rows, EntryType type) {
+        int sum = 0;
+        for (final LedgerEntry entry in rows) {
+          if (entry.type == type) sum += deltas[entry.id]!.abs();
+        }
+        return sum / 100;
+      }
+
+      final double income = total(entries, EntryType.income);
+      final double expense = total(entries, EntryType.expense);
       final Map<String, List<LedgerEntry>> months =
           <String, List<LedgerEntry>>{};
       for (final LedgerEntry entry in entries) {
@@ -707,12 +716,11 @@ class _AccountDetailPage extends StatelessWidget {
               const Center(child: Text('还没有相关账目'))
             else
               ...months.entries.map((month) {
-                final double monthIncome = month.value
-                    .where((entry) => entry.type == EntryType.income)
-                    .fold(0, (sum, entry) => sum + accountAmount(entry));
-                final double monthExpense = month.value
-                    .where((entry) => entry.type == EntryType.expense)
-                    .fold(0, (sum, entry) => sum + accountAmount(entry));
+                final double monthIncome = total(month.value, EntryType.income);
+                final double monthExpense = total(
+                  month.value,
+                  EntryType.expense,
+                );
                 return Card(
                   clipBehavior: Clip.antiAlias,
                   child: ExpansionTile(
@@ -782,13 +790,7 @@ class _AccountDetailPage extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.end,
                               children: <Widget>[
                                 Text(
-                                  entry.type == EntryType.adjustment
-                                      ? '${entry.adjustmentDelta >= 0 ? '+' : '-'}¥${entry.adjustmentDelta.abs().toStringAsFixed(2)}'
-                                      : '${entry.type == EntryType.expense
-                                            ? '-'
-                                            : entry.type == EntryType.income
-                                            ? '+'
-                                            : ''}¥${entry.amount.toStringAsFixed(2)}',
+                                  _signedAmount(deltas[entry.id]!),
                                   style: TextStyle(
                                     fontWeight: FontWeight.w600,
                                     color:
@@ -802,7 +804,7 @@ class _AccountDetailPage extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
-                                  '余额 ¥${account.balance.toStringAsFixed(2)}',
+                                  '余额 ¥${_money(balances[entry.id]!)}',
                                   style: const TextStyle(
                                     fontSize: 11,
                                     color: Color(0xFF8A9099),
@@ -894,6 +896,40 @@ class _AccountDetailPage extends StatelessWidget {
       ).showSnackBar(SnackBar(content: Text('${error.message}')));
     }
   }
+}
+
+int _cents(double value) => (value * 100).round();
+
+String _money(int cents) => (cents / 100).toStringAsFixed(2);
+
+String _signedAmount(int cents) {
+  final String sign = cents < 0 ? '-' : '+';
+  return '$sign¥${_money(cents.abs())}';
+}
+
+int _accountDelta(LedgerEntry entry, int accountId) {
+  if (entry.type == EntryType.adjustment) {
+    return entry.accountId == accountId ? _cents(entry.adjustmentDelta) : 0;
+  }
+
+  int funded = 0;
+  int total = 0;
+  if (entry.fundings.isEmpty) {
+    total = _cents(entry.amount);
+    if (entry.accountId == accountId) funded = total;
+  } else {
+    for (final EntryFunding funding in entry.fundings) {
+      final int amount = _cents(funding.amount);
+      total += amount;
+      if (funding.accountId == accountId) funded += amount;
+    }
+  }
+  return switch (entry.type) {
+    EntryType.expense => -funded,
+    EntryType.income => funded,
+    EntryType.transfer => (entry.toAccountId == accountId ? total : 0) - funded,
+    EntryType.adjustment => 0,
+  };
 }
 
 class _AccountMetric extends StatelessWidget {
