@@ -17,7 +17,13 @@ class LedgerController extends ChangeNotifier {
   int legacyWalletThrough = 0;
   List<LedgerEntry> get legacyWalletIncomes => legacyWalletThrough == 0
       ? const []
-      : entries.where((e) => e.id <= legacyWalletThrough && WalletReview.hasMemberIncome(e)).toList();
+      : entries
+            .where(
+              (e) =>
+                  e.id <= legacyWalletThrough &&
+                  WalletReview.hasMemberIncome(e),
+            )
+            .toList();
 
   Future<void> moveIncomeToCommon(WalletReview review) async {
     await _repository.moveIncomeToCommon(review);

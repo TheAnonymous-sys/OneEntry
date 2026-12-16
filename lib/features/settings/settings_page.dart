@@ -76,11 +76,13 @@ class _DataHealthPageState extends State<_DataHealthPage> {
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
       children: <Widget>[
         ListTile(
-          leading:const Icon(Icons.account_balance_wallet_outlined),
-          title:const Text('核对入账荷包'),
-          subtitle:const Text('查看存入成员荷包的收入和相关支出'),
-          trailing:const Icon(Icons.chevron_right),
-          onTap:_running?null:()=>WalletReviewPage.open(context,widget.controller),
+          leading: const Icon(Icons.account_balance_wallet_outlined),
+          title: const Text('核对入账荷包'),
+          subtitle: const Text('查看存入成员荷包的收入和相关支出'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _running
+              ? null
+              : () => WalletReviewPage.open(context, widget.controller),
         ),
         FilledButton.icon(
           onPressed: _running ? null : _run,
@@ -113,9 +115,11 @@ class _DataHealthPageState extends State<_DataHealthPage> {
                       ? Theme.of(context).colorScheme.primary
                       : AppTheme.expense,
                 ),
-                title: Text(record.entityType=='account'
-                  ? '${widget.controller.accounts.where((a)=>a.id.toString()==record.entityId).firstOrNull?.name??"历史账户"} · ${record.reason}'
-                  : record.reason),
+                title: Text(
+                  record.entityType == 'account'
+                      ? '${widget.controller.accounts.where((a) => a.id.toString() == record.entityId).firstOrNull?.name ?? "历史账户"} · ${record.reason}'
+                      : record.reason,
+                ),
                 subtitle: Text(
                   '${record.severity == 'fixed' ? '已自动修复' : '检查时需核对'} · ${record.createdAt.toLocal()}',
                 ),

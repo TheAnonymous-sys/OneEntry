@@ -474,8 +474,8 @@ class LedgerRepository {
               entityId: '$id',
               action: 'needs_review',
               reason: imported.contains(id)
-                ? '账户包含导入流水，期初金额或历史可能不完整，已保留当前余额'
-                : '按流水重建的余额不符合账户类型约束，未自动修改',
+                  ? '账户包含导入流水，期初金额或历史可能不完整，已保留当前余额'
+                  : '按流水重建的余额不符合账户类型约束，未自动修改',
               before: <String, Object?>{
                 'balance_minor': actual,
                 'rebuilt_minor': rebuilt,
@@ -883,7 +883,8 @@ class LedgerRepository {
           int.tryParse(settings['daily_reminder_minute'] ?? '') ?? 0,
       categoryBudgets: budgetData.categories,
       memberBudgets: budgetData.members,
-      legacyWalletThrough: int.tryParse(settings['legacy_wallet_through'] ?? '') ?? 0,
+      legacyWalletThrough:
+          int.tryParse(settings['legacy_wallet_through'] ?? '') ?? 0,
       walletAllowances: (await db.query(
         'wallet_allowances',
         orderBy: 'enabled DESC, next_due, uuid',
@@ -1287,7 +1288,8 @@ class LedgerRepository {
     await db.transaction((Transaction txn) async {
       final LedgerEntry? current = await _entryById(txn, previous.id);
       if (current == null) throw StateError('账目已被删除，请刷新后重试');
-      if (current.type == EntryType.adjustment || next.type == EntryType.adjustment) {
+      if (current.type == EntryType.adjustment ||
+          next.type == EntryType.adjustment) {
         throw StateError('余额调整请通过账户余额更正');
       }
       if (!_sameEntryVersion(previous, current)) {
@@ -3849,7 +3851,11 @@ class LedgerRepository {
     });
   }
 
-  String _entryUpdateSummary(LedgerEntry previous, LedgerEntry next, List<WalletSource> sources) {
+  String _entryUpdateSummary(
+    LedgerEntry previous,
+    LedgerEntry next,
+    List<WalletSource> sources,
+  ) {
     final List<String> changes = <String>[];
     if (_minor(previous.amount) != _minor(next.amount)) changes.add('金额');
     if (previous.category != next.category) changes.add('分类');
@@ -3870,13 +3876,16 @@ class LedgerRepository {
     Map<int?, int> totals(List<WalletSource> sources) {
       final values = <int?, int>{};
       for (final s in sources) {
-        values[s.sourceMemberId] = (values[s.sourceMemberId] ?? 0) + _minor(s.amount);
+        values[s.sourceMemberId] =
+            (values[s.sourceMemberId] ?? 0) + _minor(s.amount);
       }
       return values;
     }
+
     final before = totals(previous.walletSources);
     final after = totals(sources);
-    if (before.length != after.length || before.keys.any((id) => before[id] != after[id])) {
+    if (before.length != after.length ||
+        before.keys.any((id) => before[id] != after[id])) {
       changes.add('荷包来源');
     }
     if (previous.initiatedByMemberId != next.initiatedByMemberId) {

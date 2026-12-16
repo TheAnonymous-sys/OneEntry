@@ -7,122 +7,214 @@ import 'package:yibi/data/ledger_repository.dart';
 import 'package:yibi/features/entry/wallet_review_page.dart';
 import 'package:yibi/models/ledger_models.dart';
 
-LedgerEntry item(EntryType type, int amount, {int id=0,int recipient=1,int? payer,DateTime? date})=>LedgerEntry(
-  id:id, type:type,amount:amount.toDouble(),category:'其他',occurredAt:date??DateTime(2024,5,1),
-  note:type==EntryType.income?'旧收入':'旧支出',accountId:1,memberIds:[payer??recipient],
-  walletSources:[WalletSource(amount:amount.toDouble(),sourceMemberId:recipient,payerMemberId:payer??recipient)],
+LedgerEntry item(
+  EntryType type,
+  int amount, {
+  int id = 0,
+  int recipient = 1,
+  int? payer,
+  DateTime? date,
+}) => LedgerEntry(
+  id: id,
+  type: type,
+  amount: amount.toDouble(),
+  category: '其他',
+  occurredAt: date ?? DateTime(2024, 5, 1),
+  note: type == EntryType.income ? '旧收入' : '旧支出',
+  accountId: 1,
+  memberIds: [payer ?? recipient],
+  walletSources: [
+    WalletSource(
+      amount: amount.toDouble(),
+      sourceMemberId: recipient,
+      payerMemberId: payer ?? recipient,
+    ),
+  ],
 );
 
-void main(){
+void main() {
   sqfliteFfiInit();
-  databaseFactory=databaseFactoryFfi;
-  group('旧账核对',(){
+  databaseFactory = databaseFactoryFfi;
+  group('旧账核对', () {
     late LedgerRepository repo;
     late Database db;
-    setUp(()async{
-      final app=AppDatabase(path:inMemoryDatabasePath,seedOnCreate:false);
+    setUp(() async {
+      final app = AppDatabase(path: inMemoryDatabasePath, seedOnCreate: false);
       addTearDown(app.close);
-      db=await app.database;
-      repo=LedgerRepository(app);
-      await repo.addAccount(name:'现金',openingBalance:0);
-      await repo.addMember(name:'甲',colorValue:1);
-      await repo.addMember(name:'乙',colorValue:2);
-      await repo.addEntry(item(EntryType.income,40));
-      await repo.addEntry(item(EntryType.expense,9));
-      await repo.addEntry(item(EntryType.expense,6,date:DateTime(2024,4,1)));
+      db = await app.database;
+      repo = LedgerRepository(app);
+      await repo.addAccount(name: '现金', openingBalance: 0);
+      await repo.addMember(name: '甲', colorValue: 1);
+      await repo.addMember(name: '乙', colorValue: 2);
+      await repo.addEntry(item(EntryType.income, 40));
+      await repo.addEntry(item(EntryType.expense, 9));
+      await repo.addEntry(
+        item(EntryType.expense, 6, date: DateTime(2024, 4, 1)),
+      );
     });
-    Future<WalletReview> build()async{
-      final data=await repo.load();
-      return WalletReview(data.entries.singleWhere((e)=> e.type==EntryType.income),
-        data.entries.where((e)=>e.type==EntryType.expense), {1:2500,2:0},0);
+    Future<WalletReview> build() async {
+      final data = await repo.load();
+      return WalletReview(
+        data.entries.singleWhere((e) => e.type == EntryType.income),
+        data.entries.where((e) => e.type == EntryType.expense),
+        {1: 2500, 2: 0},
+        0,
+      );
     }
 
-    test('旧备份恢复后提示，按最终余额整组转回，原账户和归属不动',()async{
-      final backup=await repo.exportBackup();
+    test('旧备份恢复后提示，按最终余额整组转回，原账户和归属不动', () async {
+      final backup = await repo.exportBackup();
       (backup['tables'] as Map).remove('wallet_allowances');
-      backup['schemaVersion']=11;
+      backup['schemaVersion'] = 11;
       await repo.replaceFromBackup(backup);
-      final c=LedgerController(repo);
+      final c = LedgerController(repo);
       addTearDown(c.dispose);
       await c.initialize();
-      expect(c.legacyWalletIncomes,hasLength(1));
-      final plan=await build();
-      expect(plan.valid,isTrue);
-      expect(plan.nextCommon,2500);
+      expect(c.legacyWalletIncomes, hasLength(1));
+      final plan = await build();
+      expect(plan.valid, isTrue);
+      expect(plan.nextCommon, 2500);
       await c.moveIncomeToCommon(plan);
-      expect(c.legacyWalletIncomes,isEmpty);
-      expect(c.accounts.single.balance,25);
-      expect(c.commonFund,25);
-      expect(c.memberWallets[1],0);
-      expect(c.entries.every((e)=>e.walletSources.single.common && e.memberIds.single==1),isTrue);
-      expect((await repo.entryHistory(plan.income.id)).any((h)=>h.summary.contains('核对荷包')),isTrue);
-      await expectLater(repo.moveIncomeToCommon(plan),throwsStateError);
+      expect(c.legacyWalletIncomes, isEmpty);
+      expect(c.accounts.single.balance, 25);
+      expect(c.commonFund, 25);
+      expect(c.memberWallets[1], 0);
+      expect(
+        c.entries.every(
+          (e) => e.walletSources.single.common && e.memberIds.single == 1,
+        ),
+        isTrue,
+      );
+      expect(
+        (await repo.entryHistory(
+          plan.income.id,
+        )).any((h) => h.summary.contains('核对荷包')),
+        isTrue,
+      );
+      await expectLater(repo.moveIncomeToCommon(plan), throwsStateError);
     });
 
-    test('不够转回、重复支出、无关成员和代付均不会误改',()async{
-      final p=await build();
-      final partial=WalletReview(p.income,p.expenses.take(1),p.balances,p.common);
-      expect(partial.valid,isFalse);
-      await expectLater(repo.moveIncomeToCommon(partial),throwsStateError);
-      expect(()=>WalletReview(p.income,[...p.expenses,...p.expenses],p.balances,p.common),throwsStateError);
-      expect(WalletReview.canInclude(p.income,item(EntryType.expense,1,recipient:2)),isFalse);
-      expect(WalletReview.canInclude(p.income,item(EntryType.expense,1,payer:2)),isFalse);
-      expect((await repo.load()).memberWallets[1],25);
-      expect((await repo.load()).entries.every((e)=>!e.walletSources.single.common),isTrue);
+    test('不够转回、重复支出、无关成员和代付均不会误改', () async {
+      final p = await build();
+      final partial = WalletReview(
+        p.income,
+        p.expenses.take(1),
+        p.balances,
+        p.common,
+      );
+      expect(partial.valid, isFalse);
+      await expectLater(repo.moveIncomeToCommon(partial), throwsStateError);
+      expect(
+        () => WalletReview(
+          p.income,
+          [...p.expenses, ...p.expenses],
+          p.balances,
+          p.common,
+        ),
+        throwsStateError,
+      );
+      expect(
+        WalletReview.canInclude(
+          p.income,
+          item(EntryType.expense, 1, recipient: 2),
+        ),
+        isFalse,
+      );
+      expect(
+        WalletReview.canInclude(p.income, item(EntryType.expense, 1, payer: 2)),
+        isFalse,
+      );
+      expect((await repo.load()).memberWallets[1], 25);
+      expect(
+        (await repo.load()).entries.every(
+          (e) => !e.walletSources.single.common,
+        ),
+        isTrue,
+      );
     });
 
-    test('预览后手动分配，拒绝过时的修改',()async{
-      final p=await build();
-      await repo.setWalletBalances(commonFund:1,memberBalances:{1:24,2:0});
-      await expectLater(repo.moveIncomeToCommon(p),throwsStateError);
-      expect((await repo.load()).commonFund,1);
+    test('预览后手动分配，拒绝过时的修改', () async {
+      final p = await build();
+      await repo.setWalletBalances(
+        commonFund: 1,
+        memberBalances: {1: 24, 2: 0},
+      );
+      await expectLater(repo.moveIncomeToCommon(p), throwsStateError);
+      expect((await repo.load()).commonFund, 1);
     });
 
-    test('中途写入失败，余额和历史回滚',()async{
-      final p=await build();
-      await db.execute("""CREATE TRIGGER fail_review BEFORE UPDATE OF source_member_id ON transaction_wallet_sources
-        WHEN OLD.transaction_id = ${p.expenses.last.id} BEGIN SELECT RAISE(ABORT, 'rollback'); END""");
-      await expectLater(repo.moveIncomeToCommon(p),throwsA(isA<DatabaseException>()));
-      final data=await repo.load();
-      expect(data.memberWallets[1],25);
-      expect(data.entries.every((e)=>!e.walletSources.single.common),isTrue);
-      expect((await repo.entryHistory(p.income.id)),hasLength(1));
+    test('中途写入失败，余额和历史回滚', () async {
+      final p = await build();
+      await db.execute(
+        """CREATE TRIGGER fail_review BEFORE UPDATE OF source_member_id ON transaction_wallet_sources
+        WHEN OLD.transaction_id = ${p.expenses.last.id} BEGIN SELECT RAISE(ABORT, 'rollback'); END""",
+      );
+      await expectLater(
+        repo.moveIncomeToCommon(p),
+        throwsA(isA<DatabaseException>()),
+      );
+      final data = await repo.load();
+      expect(data.memberWallets[1], 25);
+      expect(data.entries.every((e) => !e.walletSources.single.common), isTrue);
+      expect((await repo.entryHistory(p.income.id)), hasLength(1));
     });
 
-    test('有导入来源时，即使重算金额为正也不覆盖余额',()async{
-      await db.rawUpdate("UPDATE transactions SET source_app='legacy' WHERE type='income'");
+    test('有导入来源时，即使重算金额为正也不覆盖余额', () async {
+      await db.rawUpdate(
+        "UPDATE transactions SET source_app='legacy' WHERE type='income'",
+      );
       await db.rawUpdate('UPDATE accounts SET balance_minor=2600 WHERE id=1');
-      final report=await repo.runDataHealthCheck();
-      expect(report.records.any((r)=>r.reason.contains('导入流水')),isTrue);
-      expect((await repo.load()).accounts.single.balance,26);
+      final report = await repo.runDataHealthCheck();
+      expect(report.records.any((r) => r.reason.contains('导入流水')), isTrue);
+      expect((await repo.load()).accounts.single.balance, 26);
     });
 
-    test('同额调减与成员收入各自保留，改去向不改变调整',()async{
-      await repo.addEntry(item(EntryType.income,3,recipient:2));
-      await repo.addAccount(name:'备用',openingBalance:5);
-      await repo.updateAccount(1,name:'现金',icon:'cash',balance:25,kind:AccountKind.asset,creditLimit:0);
-      final data=await repo.load();
-      final income=data.entries.singleWhere((e)=>e.type==EntryType.income && e.amount==3);
-      final plan=WalletReview(income,[],{1:2500,2:300},200);
+    test('同额调减与成员收入各自保留，改去向不改变调整', () async {
+      await repo.addEntry(item(EntryType.income, 3, recipient: 2));
+      await repo.addAccount(name: '备用', openingBalance: 5);
+      await repo.updateAccount(
+        1,
+        name: '现金',
+        icon: 'cash',
+        balance: 25,
+        kind: AccountKind.asset,
+        creditLimit: 0,
+      );
+      final data = await repo.load();
+      final income = data.entries.singleWhere(
+        (e) => e.type == EntryType.income && e.amount == 3,
+      );
+      final plan = WalletReview(income, [], {1: 2500, 2: 300}, 200);
       await repo.moveIncomeToCommon(plan);
-      final result=await repo.load();
-      expect(result.memberWallets[2],0);
-      expect(result.commonFund,5);
-      expect(result.entries.singleWhere((e)=>e.type==EntryType.adjustment).adjustmentDelta,-3);
-      expect(result.accounts.singleWhere((a)=>a.id==1).balance,25);
+      final result = await repo.load();
+      expect(result.memberWallets[2], 0);
+      expect(result.commonFund, 5);
+      expect(
+        result.entries
+            .singleWhere((e) => e.type == EntryType.adjustment)
+            .adjustmentDelta,
+        -3,
+      );
+      expect(result.accounts.singleWhere((a) => a.id == 1).balance, 25);
     });
   });
 
-  testWidgets('支出必须主动勾选，取消确认不改账', (tester)async{
-    final c=LedgerController(LedgerRepository(AppDatabase()))
-      ..members.add(LedgerMember(id:1,name:'甲',colorValue:1))
-      ..memberWallets[1]=31
-      ..entries.addAll([item(EntryType.income,40,id:1),item(EntryType.expense,9,id:2)]);
+  testWidgets('支出必须主动勾选，取消确认不改账', (tester) async {
+    final c = LedgerController(LedgerRepository(AppDatabase()))
+      ..members.add(LedgerMember(id: 1, name: '甲', colorValue: 1))
+      ..memberWallets[1] = 31
+      ..entries.addAll([
+        item(EntryType.income, 40, id: 1),
+        item(EntryType.expense, 9, id: 2),
+      ]);
     addTearDown(c.dispose);
-    await tester.pumpWidget(MaterialApp(home:WalletReviewPage(controller:c)));
+    await tester.pumpWidget(MaterialApp(home: WalletReviewPage(controller: c)));
     await tester.tap(find.textContaining('旧收入'));
     await tester.pumpAndSettle();
-    expect(tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,isNull);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
     await tester.ensureVisible(find.byType(CheckboxListTile));
     await tester.tap(find.byType(CheckboxListTile));
     await tester.pumpAndSettle();
@@ -130,7 +222,7 @@ void main(){
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(c.memberWallets[1],31);
-    expect(c.entries.first.walletSources.single.common,isFalse);
+    expect(c.memberWallets[1], 31);
+    expect(c.entries.first.walletSources.single.common, isFalse);
   });
 }

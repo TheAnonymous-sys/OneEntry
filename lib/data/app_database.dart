@@ -891,11 +891,14 @@ class AppDatabase {
   }
 
   static Future<void> markLegacyWalletEntries(DatabaseExecutor db) async {
-    await db.rawInsert('''
+    await db.rawInsert(
+      '''
       INSERT OR REPLACE INTO settings(key, value, updated_at)
-      SELECT 'legacy_wallet_through', CAST(MAX(id) AS TEXT), ?
-      FROM transactions HAVING MAX(id) IS NOT NULL
-    ''',[DateTime.now().millisecondsSinceEpoch]);
+      SELECT 'legacy_wallet_through', CAST(id AS TEXT), ?
+      FROM transactions ORDER BY id DESC LIMIT 1
+    ''',
+      [DateTime.now().millisecondsSinceEpoch],
+    );
   }
 
   Future<void> _migrate11To12(DatabaseExecutor db) async {
