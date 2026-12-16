@@ -43,6 +43,23 @@ class ReminderReceiver : BroadcastReceiver() {
     private fun notifyRecurringIfNeeded(context: Context) {
         withDatabase(context) { db ->
             val now = Calendar.getInstance()
+            if (db.version >= 12) {
+                val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now.time)
+                val sql = """SELECT COUNT(*) FROM wallet_allowances w
+                    JOIN members m ON m.id = w.member_id
+                    WHERE w.enabled = 1 AND m.archived_at IS NULL AND w.next_due <= ?"""
+                db.rawQuery(sql, arrayOf(today)).use { cursor ->
+                    if (cursor.moveToFirst() && cursor.getInt(0) > 0) {
+                        show(
+                            context,
+                            3103,
+                            "有 ${cursor.getInt(0)} 笔荷包分配待确认",
+                            "点击查看周期账目，确认后才会从公共资金划出",
+                            launchAction = "wallet_allowances",
+                        )
+                    }
+                }
+            }
             val dueRules = mutableListOf<Pair<Int, String>>()
             db.rawQuery("SELECT id, name, frequency, anchor_date FROM recurring_rules WHERE enabled = 1", null).use { cursor ->
                 val parser = SimpleDateFormat("yyyy-MM-dd", Locale.US)

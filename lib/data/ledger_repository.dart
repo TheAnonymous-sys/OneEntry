@@ -8,6 +8,8 @@ import '../services/tonglv_importer.dart';
 import '../utils/member_debt_calculator.dart';
 import 'app_database.dart';
 
+part 'wallet_allowances.dart';
+
 enum BudgetSource { unset, monthly, recurring }
 
 class BudgetMonthData {
@@ -96,6 +98,7 @@ class LedgerSnapshot {
     required this.categoryBudgets,
     required this.memberBudgets,
     required this.recurringRules,
+    this.walletAllowances = const <WalletAllowance>[],
     required this.categories,
     required this.multiEnabled,
     required this.currentMemberId,
@@ -126,6 +129,7 @@ class LedgerSnapshot {
   final Map<String, double> categoryBudgets;
   final Map<int, double> memberBudgets;
   final List<RecurringRule> recurringRules;
+  final List<WalletAllowance> walletAllowances;
   final List<LedgerCategory> categories;
   final bool multiEnabled;
   final int? currentMemberId;
@@ -644,6 +648,7 @@ class LedgerRepository {
   static const List<String> backupTables = <String>[
     'accounts',
     'members',
+    'wallet_allowances',
     'categories',
     'recurring_rules',
     'transactions',
@@ -865,6 +870,8 @@ class LedgerRepository {
           int.tryParse(settings['daily_reminder_minute'] ?? '') ?? 0,
       categoryBudgets: budgetData.categories,
       memberBudgets: budgetData.members,
+      walletAllowances: (await db.query('wallet_allowances',
+          orderBy: 'enabled DESC, next_due, uuid')).map(WalletAllowance.fromRow).toList(),
       recurringRules: ruleRows.map(_ruleFromRow).toList(),
       categories: categoryRows.map(_categoryFromRow).toList(),
       multiEnabled: settings['multi_enabled'] != '0',
@@ -1166,10 +1173,10 @@ class LedgerRepository {
     return db.transaction((Transaction txn) async {
       final List<EntryFunding> fundings = await _resolveFundings(txn, draft);
       final List<MemberShare> memberShares = _resolvedMemberShares(draft);
-      final List<WalletSource> walletSources = _resolvedWalletSources(
-        draft,
-        memberShares,
-      );
+      final List<WalletSource> walletSources =
+          draft.type == EntryType.income && draft.walletSources.isEmpty
+              ? _retargetWalletSources([WalletSource(amount: draft.amount)], memberShares)
+              : _resolvedWalletSources(draft, memberShares);
       final int? categoryId = draft.type == EntryType.transfer
           ? null
           : await _categoryId(txn, draft.category, now, type: draft.type);
@@ -1270,8 +1277,11 @@ class LedgerRepository {
       if (!_sameEntryVersion(previous, current)) {
         throw StateError('账目已在其他位置被修改，请刷新后重试');
       }
-      await _applyBalance(txn, current, -1);
-      await _applyWalletBalances(txn, current.type, current.walletSources, -1);
+      final editingIncome = current.type == EntryType.income && next.type == EntryType.income;
+      if (!editingIncome) {
+        await _applyBalance(txn, current, -1);
+        await _applyWalletBalances(txn, current.type, current.walletSources, -1);
+      }
       final List<EntryFunding> fundings = await _resolveFundings(txn, next);
       final List<MemberShare> memberShares = _resolvedMemberShares(next);
       final List<WalletSource> walletSources = _resolvedWalletSources(
@@ -1342,10 +1352,14 @@ class LedgerRepository {
         shares: memberShares,
       );
       await _insertFundings(txn, previous.id, fundings);
-      await _applyBalance(txn, next, 1, fundings: fundings);
+      if (editingIncome) {
+        await _applyIncomeChanges(txn, current, fundings, walletSources);
+      } else {
+        await _applyBalance(txn, next, 1, fundings: fundings);
+        await _applyWalletBalances(txn, next.type, walletSources, 1);
+      }
       await _insertWalletSources(txn, previous.id, walletSources);
       await _insertRecorders(txn, previous.id, next.recorderIds);
-      await _applyWalletBalances(txn, next.type, walletSources, 1);
       await _insertDebts(txn, previous.id, next.type, walletSources);
       await _insertVisibleMembers(txn, previous.id, next.visibleMemberIds);
       final List<Map<String, Object?>> uuidRows = await txn.query(
@@ -1528,6 +1542,10 @@ class LedgerRepository {
       if (currentlyArchived == archived) return;
       final int now = DateTime.now().millisecondsSinceEpoch;
       if (archived) {
+        await txn.rawUpdate(
+          'UPDATE wallet_allowances SET enabled = 0, revision = revision + 1 WHERE member_id = ?',
+          [id],
+        );
         final int walletBalance =
             Sqflite.firstIntValue(
               await txn.rawQuery(
@@ -2228,26 +2246,8 @@ class LedgerRepository {
               entry.walletSources.isNotEmpty
               ? entry.walletSources
               : _resolvedWalletSources(entry, _resolvedMemberShares(entry));
-          late final List<WalletSource> nextSources;
-          if (entry.type == EntryType.income) {
-            await _applyWalletBalances(txn, entry.type, existingSources, -1);
-            nextSources = payerShares.isEmpty
-                ? <WalletSource>[WalletSource(amount: entry.amount)]
-                : payerShares
-                      .map(
-                        (MemberShare share) => WalletSource(
-                          sourceMemberId: share.memberId,
-                          payerMemberId: share.memberId,
-                          amount: share.amount,
-                        ),
-                      )
-                      .toList();
-            await _applyWalletBalances(txn, entry.type, nextSources, 1);
-          } else if (entry.type == EntryType.expense) {
-            nextSources = _retargetWalletSources(existingSources, payerShares);
-          } else {
-            nextSources = existingSources;
-          }
+          // Batch attribution changes never select a new wallet.
+          final nextSources = _retargetWalletSources(existingSources, payerShares);
           if (entry.type == EntryType.income ||
               entry.type == EntryType.expense) {
             await txn.delete(
@@ -2432,6 +2432,7 @@ class LedgerRepository {
         'account_funds',
         'member_wallets',
         'wallet_state',
+        'wallet_allowances',
         'members',
         'accounts',
         'settings',
@@ -2655,6 +2656,7 @@ class LedgerRepository {
         'account_funds',
         'member_wallets',
         'wallet_state',
+        'wallet_allowances',
         'members',
         'accounts',
         'settings',
@@ -2740,6 +2742,7 @@ class LedgerRepository {
         'transaction_wallet_sources',
         'transaction_recorders',
       ],
+      if (sourceVersion >= 12) 'wallet_allowances',
       if (sourceVersion >= 10) 'budget_total_rules',
       if (sourceVersion >= 11) ...<String>[
         'data_repair_runs',
@@ -2755,6 +2758,9 @@ class LedgerRepository {
       'accounts': <String>{'id', 'uuid', 'name', 'balance_minor'},
       'members': <String>{'id', 'uuid', 'name'},
       'categories': <String>{'id', 'uuid', 'name', 'type'},
+      'wallet_allowances': <String>{
+        'uuid','member_id','amount_minor','frequency','anchor_date','next_due','enabled','revision',
+      },
       'transactions': <String>{
         'id',
         'uuid',
@@ -2775,6 +2781,9 @@ class LedgerRepository {
       for (final Object? rawRow in value) {
         if (rawRow is! Map) {
           throw FormatException('备份数据行格式错误：${table.key}');
+        }
+        if (table.key == 'wallet_allowances') {
+          WalletAllowance.fromRow(Map<String,Object?>.from(rawRow));
         }
         final Set<String>? columns = requiredColumns[table.key];
         if (columns != null &&
@@ -3662,6 +3671,42 @@ class LedgerRepository {
         'transaction_id': transactionId,
         'member_id': memberId,
       });
+    }
+  }
+
+  // Only withdraw the actual decrease. A receipt may already have been spent.
+  Future<void> _applyIncomeChanges(
+    Transaction txn,
+    LedgerEntry current,
+    List<EntryFunding> fundings,
+    List<WalletSource> sources,
+  ) async {
+    final accounts = <int, int>{};
+    final wallets = <int?, int>{};
+    final previous = current.fundings.isEmpty
+        ? [EntryFunding(accountId: current.accountId, amount: current.amount)]
+        : current.fundings;
+    for (final item in previous) {
+      accounts[item.accountId] = (accounts[item.accountId] ?? 0) - _minor(item.amount);
+    }
+    for (final item in fundings) {
+      accounts[item.accountId] = (accounts[item.accountId] ?? 0) + _minor(item.amount);
+    }
+    for (final delta in accounts.entries) {
+      if (delta.value != 0) await _changeAccountFund(txn, delta.key, delta.value);
+    }
+    final before = _resolvedWalletSources(current, _resolvedMemberShares(current));
+    for (final item in before) {
+      wallets[item.sourceMemberId] = (wallets[item.sourceMemberId] ?? 0) - _minor(item.amount);
+    }
+    for (final item in sources) {
+      wallets[item.sourceMemberId] = (wallets[item.sourceMemberId] ?? 0) + _minor(item.amount);
+    }
+    for (final delta in wallets.entries) {
+      if (delta.value == 0) continue;
+      await _applyWalletBalances(txn, EntryType.income, [
+        WalletSource(sourceMemberId: delta.key, amount: delta.value.abs() / 100),
+      ], delta.value.sign);
     }
   }
 

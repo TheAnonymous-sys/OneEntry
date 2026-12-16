@@ -14,6 +14,7 @@ class LedgerController extends ChangeNotifier {
   final List<MemberDebt> memberDebts = <MemberDebt>[];
   final List<MemberDebtSettlement> debtSettlements = <MemberDebtSettlement>[];
   final List<LedgerEntry> entries = <LedgerEntry>[];
+  final walletAllowances = <WalletAllowance>[];
   final List<RecurringRule> recurringRules = <RecurringRule>[];
   final List<LedgerCategory> categories = <LedgerCategory>[];
   final Map<String, double> categoryBudgets = <String, double>{};
@@ -68,6 +69,9 @@ class LedgerController extends ChangeNotifier {
     entries
       ..clear()
       ..addAll(snapshot.entries);
+    walletAllowances
+      ..clear()
+      ..addAll(snapshot.walletAllowances);
     recurringRules
       ..clear()
       ..addAll(snapshot.recurringRules);
@@ -524,6 +528,31 @@ class LedgerController extends ChangeNotifier {
 
   Future<void> updateMember(int id, String name, int colorValue) async {
     await _repository.updateMember(id, name: name, colorValue: colorValue);
+    await initialize();
+  }
+
+  Future<void> addAllowance({
+    required int memberId,
+    required int cents,
+    required String frequency,
+    required DateTime start,
+  }) async {
+    await _repository.addAllowance(memberId: memberId, cents: cents, frequency: frequency, start: start);
+    await initialize();
+  }
+
+  Future<void> toggleAllowance(WalletAllowance rule) async {
+    await _repository.toggleAllowance(rule);
+    await initialize();
+  }
+
+  Future<void> deleteAllowance(WalletAllowance rule) async {
+    await _repository.deleteAllowance(rule);
+    await initialize();
+  }
+
+  Future<void> confirmAllowance(WalletAllowance rule) async {
+    await _repository.confirmAllowance(rule);
     await initialize();
   }
 

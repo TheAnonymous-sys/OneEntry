@@ -607,6 +607,62 @@ void main() {
     );
   });
 
+  testWidgets('公共收入隐藏归属金额，切换后支持自由填写和关闭', (WidgetTester tester) async {
+    final LedgerController controller =
+        LedgerController(LedgerRepository(AppDatabase()))
+          ..splitMode = 'custom'
+          ..accounts.add(LedgerAccount(id: 1, name: '银行卡', balance: 0))
+          ..members.addAll(<LedgerMember>[
+            LedgerMember(id: 1, name: 'A', colorValue: 0xFF2E7CF6),
+            LedgerMember(id: 2, name: 'B', colorValue: 0xFFF5A623),
+          ]);
+    addTearDown(controller.dispose);
+    LedgerEntry? saved;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: _EntryHarness(
+          controller: controller,
+          onSaved: (LedgerEntry value) => saved = value,
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开记账'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('收入'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '10');
+    await tester.tap(find.text('收入归属'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A').last);
+    await tester.tap(find.text('B').last);
+    await tester.pump();
+    await tester.tap(find.byTooltip('完成，已选 2 人'));
+    await tester.pumpAndSettle();
+    expect(find.text('公共资金'),findsOneWidget);
+    expect(find.text('归属金额'),findsNothing);
+    await tester.tap(find.text('入账荷包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('跟随收入归属'));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('归属金额')).dy, greaterThan(tester.getTopLeft(find.text('入账荷包')).dy));
+    await tester.ensureVisible(find.text('归属金额'));
+    await tester.tap(find.text('归属金额'));
+    await tester.pumpAndSettle();
+    expect(find.text('取消'),findsNothing);
+    await tester.tap(find.byTooltip('关闭').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('入账荷包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('公共资金').last);
+    await tester.pumpAndSettle();
+    expect(find.text('归属金额'),findsNothing);
+    await tester.tap(find.byTooltip('保存'));
+    await tester.pumpAndSettle();
+    expect(saved!.walletSources.every((item) => item.common),isTrue);
+    expect(saved!.memberShares,hasLength(2));
+  });
+
   testWidgets('收入归属与入账荷包可以分别选择', (WidgetTester tester) async {
     final LedgerController controller =
         LedgerController(LedgerRepository(AppDatabase()))

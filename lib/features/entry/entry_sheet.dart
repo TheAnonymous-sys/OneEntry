@@ -35,6 +35,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   final Map<int, double> _customPayerAmounts = <int, double>{};
   bool _customPayerSplit = false;
   bool _manualWalletSource = false;
+  bool _preserveIncomeSources = false;
   int? _manualWalletSourceMemberId;
   bool _showMoreInfo = false;
   bool _keyboardWasVisible = false;
@@ -73,6 +74,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     final LedgerEntry? source = widget.initial ?? widget.draft;
     if (source != null) {
       _type = source.type;
+      _preserveIncomeSources = widget.initial?.type == EntryType.income;
+      _manualWalletSource = _type == EntryType.income;
       _category = source.category;
       _accountId = source.accountId;
       _toAccountId = source.toAccountId;
@@ -110,6 +113,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         if (sourceIds.length == 1) {
           _manualWalletSource = true;
           _manualWalletSourceMemberId = sourceIds.single;
+        } else {
+          _manualWalletSource = false;
         }
       }
       _showMoreInfo = _initiatorId != null || _recorders.isNotEmpty;
@@ -339,23 +344,22 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
                         : '该笔消费计入哪些成员的支出统计，不代表由这些成员出资。',
                     onTap: () => _pickMembers(members),
                   ),
-                if (widget.controller.multiEnabled &&
-                    _members.length > 1 &&
-                    (_customPayerSplit ||
-                        widget.controller.splitMode == 'custom'))
-                  _PickerField(
-                    title: _type == EntryType.income ? '归属金额' : '分摊金额',
-                    value: '自由填写',
-                    onTap: () => _editPayerSplit(members),
-                  ),
                 if (_type == EntryType.expense || _type == EntryType.income)
                   _PickerField(
                     title: _type == EntryType.expense ? '扣款荷包' : '入账荷包',
                     value: _walletSourceSummary(members),
                     helpText: _type == EntryType.expense
                         ? '用于支付该笔消费的成员荷包或公共资金，会减少对应余额。'
-                        : '该笔收入进入的成员荷包或公共资金，会增加对应余额。',
+                        : '公共资金不向成员分钱。选择跟随收入归属时，按归属金额分配；指定一个荷包时，整笔存入该荷包。',
                     onTap: () => _pickWalletSourceForEntry(members),
+                  ),
+                if (_showSplit)
+                  _PickerField(
+                    title: _type == EntryType.income ? '归属金额' : '分摊金额',
+                    value: _customPayerSplit && _customPayerAmounts.isNotEmpty
+                        ? '自由填写'
+                        : '均分 · 可自由填写',
+                    onTap: () => _editPayerSplit(members),
                   ),
                 _PickerField(
                   title: _type == EntryType.expense ? '付款账户' : '收款账户',
@@ -558,6 +562,19 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     if (result != null) onSelected(result);
   }
 
+  bool get _publicIncome =>
+      _type == EntryType.income &&
+      _manualWalletSource &&
+      _manualWalletSourceMemberId == null;
+
+  bool get _showSplit =>
+      widget.controller.multiEnabled &&
+      _members.length > 1 &&
+      !_publicIncome &&
+      (_type == EntryType.income ||
+          _customPayerSplit ||
+          widget.controller.splitMode == 'custom');
+
   Future<void> _pickMembers(List<LedgerMember> members) async {
     _dismissKeyboard();
     final Set<int>? result = await showModalBottomSheet<Set<int>>(
@@ -575,14 +592,16 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     if (result == null) return;
     setState(() {
       if (!_members.containsAll(result) || !result.containsAll(_members)) {
-        _customPayerSplit = widget.controller.splitMode == 'custom';
+        _preserveIncomeSources = false;
+        _customPayerSplit = false;
         _customPayerAmounts.clear();
       }
       _members
         ..clear()
         ..addAll(result);
     });
-    if (result.length > 1 && widget.controller.splitMode == 'custom') {
+    if (_type == EntryType.expense && _showSplit &&
+        widget.controller.splitMode == 'custom') {
       await _editPayerSplit(members);
     }
   }
@@ -611,6 +630,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         );
     if (!mounted || result == null) return;
     setState(() {
+      _preserveIncomeSources = false;
       _customPayerSplit = result.custom;
       _customPayerAmounts
         ..clear()
@@ -698,7 +718,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     if (_type == EntryType.income) {
       if (_members.isEmpty) return '自动 · 公共资金';
       if (_members.length == 1) return '自动 · ${sourceName(_members.first)}';
-      return '自动 · 按收入归属分配';
+      return '按收入归属分配';
     }
     if (_members.isEmpty) return '自动 · 公共资金';
     if (_members.length > 1) {
@@ -730,6 +750,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         );
     if (!mounted || result == null) return;
     setState(() {
+      _preserveIncomeSources = false;
       _manualWalletSource = !result.automatic;
       _manualWalletSourceMemberId = result.memberId;
     });
@@ -820,12 +841,13 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         0,
         (int sum, MemberShare share) => sum + (share.amount * 100).round(),
       );
-      if (customTotal != totalMinor) {
+      if (customTotal == totalMinor) return custom;
+      // A hidden editor must never prevent changing the amount of pooled income.
+      if (!_publicIncome && _members.length > 1) {
         throw StateError(
           _type == EntryType.income ? '自定义归属金额合计必须等于账目金额' : '自定义分摊金额合计必须等于账目金额',
         );
       }
-      return custom;
     }
     int assigned = 0;
     final List<int> ids = _members.toList();
@@ -844,6 +866,13 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   ) async {
     if (_type == EntryType.transfer || _type == EntryType.adjustment) {
       return const <WalletSource>[];
+    }
+    if (_type == EntryType.income && _preserveIncomeSources) {
+      final original = widget.initial!;
+      if ((original.amount * 100).round() == (amount * 100).round() &&
+          original.walletSources.isNotEmpty) {
+        return original.walletSources;
+      }
     }
     if (_manualWalletSource) {
       if (_type == EntryType.expense) {
@@ -869,6 +898,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         ];
       }
       return payerShares
+          .where((share) => share.amount > 0)
           .map(
             (MemberShare share) => WalletSource(
               sourceMemberId: _manualWalletSourceMemberId,
@@ -882,6 +912,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       if (payerShares.isEmpty)
         return <WalletSource>[WalletSource(amount: amount)];
       return payerShares
+          .where((share) => share.amount > 0)
           .map(
             (MemberShare share) => WalletSource(
               sourceMemberId: share.memberId,
@@ -1168,7 +1199,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   void _changeType(EntryType value) {
     setState(() {
       if (_type != value) {
-        _manualWalletSource = false;
+        _preserveIncomeSources = false;
+        _manualWalletSource = value == EntryType.income;
         _manualWalletSourceMemberId = null;
       }
       _type = value;
@@ -1891,10 +1923,13 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
   @override
   void initState() {
     super.initState();
-    final double equal = widget.total / widget.members.length;
+    final int cents = (widget.total * 100).round();
+    final int count = widget.members.length;
+    final int equal = cents ~/ count;
     for (final LedgerMember member in widget.members) {
+      final int share = equal + (member == widget.members.last ? cents % count : 0);
       _inputs[member.id] = TextEditingController(
-        text: (widget.initial[member.id] ?? equal).toStringAsFixed(2),
+        text: (widget.initial[member.id] ?? share / 100).toStringAsFixed(2),
       );
     }
   }
@@ -1914,7 +1949,12 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
       (double sum, TextEditingController input) =>
           sum + (double.tryParse(input.text) ?? 0),
     );
-    final bool complete = (total - widget.total).abs() < .005;
+    final bool complete = (total - widget.total).abs() < .005 &&
+        _inputs.values.every((input) {
+          final value = double.tryParse(input.text);
+          return value != null && value.isFinite && value >= 0 &&
+              (value * 100 - (value * 100).round()).abs() < .000001;
+        });
     return FractionallySizedBox(
       heightFactor: .72,
       child: Column(
@@ -1923,9 +1963,10 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
             height: 56,
             child: Row(
               children: <Widget>[
-                TextButton(
+                IconButton(
+                  tooltip: '关闭',
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
+                  icon: const Icon(Icons.close),
                 ),
                 Expanded(
                   child: Text(

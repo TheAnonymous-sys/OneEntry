@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 
 import '../../data/ledger_controller.dart';
+import '../../data/ledger_repository.dart';
 import '../../models/ledger_models.dart';
 import '../../services/notification_service.dart';
 import '../../theme/app_theme.dart';
+
+part 'allowance_editor.dart';
 
 class RecurringRulesPage extends StatelessWidget {
   const RecurringRulesPage({required this.controller, super.key});
@@ -23,9 +26,9 @@ class RecurringRulesPage extends StatelessWidget {
           ),
         ],
       ),
-      body: controller.recurringRules.isEmpty
+      body: controller.recurringRules.isEmpty && controller.walletAllowances.isEmpty
           ? Center(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -63,6 +66,7 @@ class RecurringRulesPage extends StatelessWidget {
                       icon: const Icon(Icons.add),
                       label: const Text('新增周期账目'),
                     ),
+                    _allowanceButton(context),
                   ],
                 ),
               ),
@@ -70,6 +74,10 @@ class RecurringRulesPage extends StatelessWidget {
           : ListView(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
               children: <Widget>[
+                _allowanceButton(context),
+                for (final rule in controller.walletAllowances)
+                  _AllowanceTile(rule, controller, _scheduleAllowance, key: ValueKey(rule.uuid)),
+                if (controller.recurringRules.isNotEmpty)
                 const Padding(
                   padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
                   child: Text(
@@ -89,6 +97,41 @@ class RecurringRulesPage extends StatelessWidget {
             ),
     ),
   );
+
+  Widget _allowanceButton(BuildContext context) => OutlinedButton.icon(
+    icon: const Icon(Icons.account_balance_wallet_outlined),
+    label: const Text('定期分配荷包'),
+    onPressed: () async {
+      final members = controller.members.where((m) => !m.archived).toList();
+      if (members.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加成员')));
+        return;
+      }
+      final result = await showModalBottomSheet<(int, int, String, DateTime)>(
+        context: context, isScrollControlled: true, useSafeArea: true,
+        builder: (_) => _AllowanceEditor(members),
+      );
+      if (result == null || !context.mounted) return;
+      try {
+        await controller.addAllowance(memberId: result.$1, cents: result.$2, frequency: result.$3, start: result.$4);
+      } on StateError catch (e) {
+        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+        return;
+      }
+      if (context.mounted) await _scheduleAllowance(context);
+    },
+  );
+
+  Future<void> _scheduleAllowance(BuildContext context) async {
+    try {
+      await NotificationService.scheduleRecurringCheck();
+      if (context.mounted) await _ensureNotificationAccess(context);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('计划已保存，通知设置失败，请在周期账目中查看待分配计划')));
+      }
+    }
+  }
 
   Future<void> _edit(BuildContext context, [RecurringRule? rule]) async {
     final TextEditingController name = TextEditingController(

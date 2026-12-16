@@ -233,7 +233,7 @@ class _SettingsPageState extends State<SettingsPage>
                       title: const Text('周期账目管理'),
                       subtitle: const Text('按天、周、月或年管理重复账目'),
                       trailing: Text(
-                        '${widget.controller.recurringRules.length} 笔  ›',
+                        '${widget.controller.recurringRules.length + widget.controller.walletAllowances.length} 笔  ›',
                       ),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
