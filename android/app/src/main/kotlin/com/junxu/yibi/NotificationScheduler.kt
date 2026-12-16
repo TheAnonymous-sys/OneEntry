@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import java.util.Calendar
+import java.util.TimeZone
 
 object NotificationScheduler {
     const val ACTION_DAILY = "com.junxu.yibi.DAILY_REMINDER"
@@ -15,6 +16,9 @@ object NotificationScheduler {
     const val ACTION_RECURRING = "com.junxu.yibi.RECURRING_REMINDER"
     const val CHANNEL_ID = "ledger_reminders"
     private const val PREFS = "oneentry_reminders"
+
+    private const val DAILY_BASE = 2110
+    private const val FIRST_DAILY = "first_daily_at"
 
     fun createChannel(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -53,66 +57,84 @@ object NotificationScheduler {
     }
 
     fun scheduleDaily(context: Context, enabled: Boolean, hour: Int, minute: Int) {
-        val preferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val editor = preferences.edit()
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val h = hour.coerceIn(0, 23)
+        val m = minute.coerceIn(0, 59)
+        val unchanged = prefs.getBoolean("daily_enabled", false) &&
+            prefs.getInt("daily_hour", -1) == h && prefs.getInt("daily_minute", -1) == m
+        val editor = prefs.edit()
             .putBoolean("daily_enabled", enabled)
-            .putInt("daily_hour", hour.coerceIn(0, 23))
-            .putInt("daily_minute", minute.coerceIn(0, 59))
+            .putInt("daily_hour", h)
+            .putInt("daily_minute", m)
         val alarm = context.getSystemService(AlarmManager::class.java)
-        val pending = pendingIntent(context, ACTION_DAILY, 2101)
+        // Retire the pre-upgrade single alarm. The backup keeps its original identity.
+        alarm.cancel(pendingIntent(context, ACTION_DAILY, 2101))
         val fallback = pendingIntent(context, ACTION_DAILY_FALLBACK, 2103)
-        alarm.cancel(pending)
-        alarm.cancel(fallback)
-        if (enabled) {
-            val next = nextTime(hour, minute)
-            editor.putLong("next_daily_at", next)
-            setOneShot(alarm, next, pending)
-            alarm.setInexactRepeating(
-                AlarmManager.RTC_WAKEUP,
-                next + 10 * 60 * 1000L,
-                AlarmManager.INTERVAL_DAY,
-                fallback,
-            )
-        } else {
-            editor.remove("next_daily_at")
+        if (!enabled) {
+            editor.remove(FIRST_DAILY).remove("next_daily_at").apply()
+            alarm.cancel(fallback)
+            repeat(DailyReminderPlan.DAYS) { index ->
+                alarm.cancel(pendingIntent(context, ACTION_DAILY, DAILY_BASE + index))
+            }
+            return
         }
-        editor.apply()
+
+        val plan = DailyReminderPlan(System.currentTimeMillis(), h, m, TimeZone.getDefault())
+        val firstAt = if (unchanged) {
+            prefs.getLong(FIRST_DAILY, prefs.getLong("next_daily_at", plan.nextAt))
+                .coerceIn(1L, plan.nextAt)
+        } else {
+            plan.nextAt
+        }
+        val backupAt = plan.backupAt(
+            firstAt,
+            prefs.getLong("last_daily_shown_at", 0L),
+            prefs.getLong("last_daily_triggered_at", 0L),
+        )
+        editor.putLong(FIRST_DAILY, firstAt)
+            .putLong("next_daily_at", minOf(plan.nextAt, backupAt))
+            .apply()
+
+        // A repeating, non-exact backup survives a missed primary and loss of exact
+        // alarm access. Re-anchor it to local time whenever we replenish the week.
+        alarm.setInexactRepeating(
+            AlarmManager.RTC_WAKEUP,
+            backupAt,
+            AlarmManager.INTERVAL_DAY,
+            fallback,
+        )
+        // Stable weekday identities replace matching alarms without clearing the
+        // remaining week first. No single broadcast has to keep the chain alive.
+        repeat(DailyReminderPlan.DAYS) { index ->
+            setOneShot(
+                alarm,
+                plan.primaryAt(index),
+                pendingIntent(context, ACTION_DAILY, DAILY_BASE + index),
+            )
+        }
     }
 
-    fun scheduleNextDaily(context: Context) {
+    fun handleDaily(context: Context, postNotification: () -> Boolean) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (!prefs.getBoolean("daily_enabled", false)) return
-        val alarm = context.getSystemService(AlarmManager::class.java)
-        val next = nextTime(
-            prefs.getInt("daily_hour", 20),
-            prefs.getInt("daily_minute", 0),
-        )
-        prefs.edit().putLong("next_daily_at", next).apply()
-        setOneShot(
-            alarm,
-            next,
-            pendingIntent(context, ACTION_DAILY, 2101),
-        )
-    }
-
-    fun recordDailyDelivery(context: Context, shown: Boolean) {
+        val hour = prefs.getInt("daily_hour", 20)
+        val minute = prefs.getInt("daily_minute", 0)
         val now = System.currentTimeMillis()
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putLong("last_daily_triggered_at", now)
-            .apply {
-                if (shown) putLong("last_daily_shown_at", now)
-            }
-            .apply()
-    }
-
-    fun shouldShowDaily(context: Context): Boolean {
-        val lastShown = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getLong("last_daily_shown_at", 0L)
-        if (lastShown <= 0L) return true
-        val last = Calendar.getInstance().apply { timeInMillis = lastShown }
-        val now = Calendar.getInstance()
-        return last.get(Calendar.YEAR) != now.get(Calendar.YEAR) ||
-            last.get(Calendar.DAY_OF_YEAR) != now.get(Calendar.DAY_OF_YEAR)
+        val plan = DailyReminderPlan(now, hour, minute, TimeZone.getDefault())
+        val firstAt = prefs.getLong(FIRST_DAILY, prefs.getLong("next_daily_at", 0L))
+        try {
+            if (!plan.shouldDeliver(firstAt, prefs.getLong("last_daily_shown_at", 0L))) return
+            val shown = postNotification()
+            // A duplicate is not a failed delivery. Only real attempts change status.
+            prefs.edit()
+                .putLong("last_daily_triggered_at", now)
+                .apply {
+                    if (shown) putLong("last_daily_shown_at", now)
+                }
+                .apply()
+        } finally {
+            scheduleDaily(context, true, hour, minute)
+        }
     }
 
     fun dailyStatus(context: Context): Map<String, Long> {
@@ -147,10 +169,14 @@ object NotificationScheduler {
 
     private fun setOneShot(alarm: AlarmManager, triggerAtMillis: Long, pending: PendingIntent) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarm.canScheduleExactAlarms()) {
-            alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
-        } else {
-            alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+            try {
+                alarm.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
+                return
+            } catch (_: SecurityException) {
+                // Keep scheduling even if the device refuses exact delivery.
+            }
         }
+        alarm.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMillis, pending)
     }
 
     private fun nextTime(hour: Int, minute: Int): Long {

@@ -16,14 +16,8 @@ class ReminderReceiver : BroadcastReceiver() {
         NotificationScheduler.createChannel(context)
         when (intent.action) {
             NotificationScheduler.ACTION_DAILY,
-            NotificationScheduler.ACTION_DAILY_FALLBACK -> try {
-                NotificationScheduler.recordDailyDelivery(
-                    context,
-                    NotificationScheduler.shouldShowDaily(context) && notifyDaily(context),
-                )
-            } finally {
-                NotificationScheduler.scheduleNextDaily(context)
-            }
+            NotificationScheduler.ACTION_DAILY_FALLBACK ->
+                NotificationScheduler.handleDaily(context) { notifyDaily(context) }
             NotificationScheduler.ACTION_RECURRING -> try {
                 notifyRecurringIfNeeded(context)
             } finally {
