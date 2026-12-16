@@ -588,6 +588,10 @@ class _AccountDetailPage extends StatelessWidget {
       final double expense = entries
           .where((entry) => entry.type == EntryType.expense)
           .fold(0, (sum, entry) => sum + accountAmount(entry));
+      final Map<int, double> balancesAfterEntry = _balancesAfterEntries(
+        account: account,
+        entries: entries,
+      );
       final Map<String, List<LedgerEntry>> months =
           <String, List<LedgerEntry>>{};
       for (final LedgerEntry entry in entries) {
@@ -802,7 +806,7 @@ class _AccountDetailPage extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
-                                  '余额 ¥${account.balance.toStringAsFixed(2)}',
+                                  '余额 ¥${balancesAfterEntry[entry.id]!.toStringAsFixed(2)}',
                                   style: const TextStyle(
                                     fontSize: 11,
                                     color: Color(0xFF8A9099),
@@ -894,6 +898,48 @@ class _AccountDetailPage extends StatelessWidget {
       ).showSnackBar(SnackBar(content: Text('${error.message}')));
     }
   }
+}
+
+Map<int, double> _balancesAfterEntries({
+  required LedgerAccount account,
+  required List<LedgerEntry> entries,
+}) {
+  double runningBalance = account.balance;
+  final Map<int, double> result = <int, double>{};
+  for (final LedgerEntry entry in entries) {
+    result[entry.id] = runningBalance;
+    runningBalance -= _accountBalanceDelta(entry, account.id);
+  }
+  return result;
+}
+
+double _accountBalanceDelta(LedgerEntry entry, int accountId) {
+  if (entry.type == EntryType.adjustment) {
+    return entry.accountId == accountId ? entry.adjustmentDelta : 0;
+  }
+
+  final List<EntryFunding> fundings = entry.fundings.isEmpty
+      ? <EntryFunding>[
+          EntryFunding(accountId: entry.accountId, amount: entry.amount),
+        ]
+      : entry.fundings;
+  final double fundedFromAccount = fundings
+      .where((EntryFunding funding) => funding.accountId == accountId)
+      .fold(0, (double sum, EntryFunding funding) => sum + funding.amount);
+
+  return switch (entry.type) {
+    EntryType.expense => -fundedFromAccount,
+    EntryType.income => fundedFromAccount,
+    EntryType.transfer =>
+      -fundedFromAccount +
+          (entry.toAccountId == accountId
+              ? fundings.fold<double>(
+                  0,
+                  (double sum, EntryFunding funding) => sum + funding.amount,
+                )
+              : 0),
+    EntryType.adjustment => 0,
+  };
 }
 
 class _AccountMetric extends StatelessWidget {

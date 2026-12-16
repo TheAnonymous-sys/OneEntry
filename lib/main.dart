@@ -45,13 +45,12 @@ class _OneEntryBootstrapState extends State<OneEntryBootstrap> {
       final LedgerController controller = LedgerController(
         LedgerRepository(database),
       );
+      await controller.initialize();
       if (!mounted) {
         controller.dispose();
         return;
       }
       setState(() => _controller = controller);
-      await controller.initialize();
-      if (!mounted) return;
       unawaited(_finishStartupTasks(controller));
     } catch (error, stackTrace) {
       debugPrint('OneEntry startup failed: $error\n$stackTrace');

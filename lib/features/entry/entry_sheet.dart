@@ -2163,9 +2163,10 @@ class _FundingEditorSheetState extends State<_FundingEditorSheet> {
             height: 56,
             child: Row(
               children: <Widget>[
-                TextButton(
+                IconButton(
+                  tooltip: '关闭',
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
+                  icon: const Icon(Icons.close),
                 ),
                 Expanded(
                   child: Text(
@@ -2271,15 +2272,6 @@ class _FundingEditorSheetState extends State<_FundingEditorSheet> {
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w700,
                                           ),
-                                        ),
-                                      ),
-                                      Text(
-                                        '更换',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Theme.of(
-                                            context,
-                                          ).colorScheme.primary,
                                         ),
                                       ),
                                       Icon(
