@@ -105,6 +105,39 @@ void main() {
         isFalse,
       );
     });
+
+    test('标签与正文版本冲突时 API 和重定向均优先比较构建号', () {
+      const current = AppVersionInfo(name: '0.4.0', build: 64);
+      for (final (tag, version, expected) in [
+        ('release-build-65', '0.3.9', true),
+        ('release-build-63', '0.5.0', false),
+        ('release-build-64', '0.5.0', false),
+      ]) {
+        final api = UpdateService.parseRelease({
+          'tag_name': tag,
+          'body': 'Version: $version\nBuild: 999',
+        });
+        final redirect = UpdateService.parseReleaseUrl(
+          'https://github.com/TheAnonymous-sys/OneEntry/releases/tag/$tag',
+        );
+        for (final latest in [api, redirect]) {
+          expect(UpdateService.isNewer(latest: latest, current: current), expected);
+        }
+      }
+    });
+
+    test('正文旧文件名及历史链接不会覆盖版本标签', () {
+      final latest = UpdateService.parseRelease({
+        'tag_name': 'v0.4.1',
+        'body': '修复 OneEntry-v0.3.0-arm64.apk，旧包见 /release-build-50',
+      });
+      expect(latest.versionName, '0.4.1');
+      expect(latest.build, 0);
+      expect(
+        () => UpdateService.parseRelease({'tag_name': 'latest', 'body': '无版本'}),
+        throwsFormatException,
+      );
+    });
   });
 
   group('AppInfoService', () {

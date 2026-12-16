@@ -50,4 +50,85 @@ void main() {
     expect(find.text('余额 ¥110.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final id in [1, 2]) {
+    testWidgets('账户 $id 的组合付款与转账方向和逐笔余额一致', (tester) async {
+      final controller = LedgerController(LedgerRepository(AppDatabase()));
+      addTearDown(controller.dispose);
+      controller.accounts.add(
+        LedgerAccount(id: id, name: '测试账户', balance: id == 1 ? 55 : 45),
+      );
+      controller.entries.addAll([
+        LedgerEntry(
+          id: 3,
+          type: EntryType.transfer,
+          amount: 5,
+          category: '转账',
+          occurredAt: DateTime(2026, 12, 3),
+          note: '',
+          accountId: 1,
+          toAccountId: 2,
+        ),
+        LedgerEntry(
+          id: 2,
+          type: EntryType.expense,
+          amount: 100,
+          category: '购物',
+          occurredAt: DateTime(2026, 12, 2),
+          note: '',
+          accountId: 1,
+          fundings: const [
+            EntryFunding(accountId: 1, amount: 40),
+            EntryFunding(accountId: 2, amount: 60),
+          ],
+        ),
+        LedgerEntry(
+          id: 1,
+          type: EntryType.adjustment,
+          amount: 3,
+          adjustmentDelta: -3,
+          category: '余额调整',
+          occurredAt: DateTime(2026, 12, 1),
+          note: '',
+          accountId: id,
+        ),
+      ]);
+      await _open(tester, controller);
+      expect(find.text(id == 1 ? '-¥40.00' : '-¥60.00'), findsOneWidget);
+      expect(find.text(id == 1 ? '-¥5.00' : '+¥5.00'), findsOneWidget);
+      expect(find.text('-¥100.00'), findsNothing);
+      expect(find.text('余额 ¥100.00'), findsOneWidget);
+      expect(find.text(id == 1 ? '余额 ¥60.00' : '余额 ¥40.00'), findsOneWidget);
+    });
+  }
+
+  testWidgets('逐笔抵消角分后不会显示负零', (tester) async {
+    final controller = LedgerController(LedgerRepository(AppDatabase()));
+    addTearDown(controller.dispose);
+    controller.accounts.add(LedgerAccount(id: 1, name: '测试账户', balance: .3));
+    for (final i in [3, 2, 1]) {
+      controller.entries.add(
+        LedgerEntry(
+          id: i,
+          type: i == 1 ? EntryType.expense : EntryType.income,
+          amount: i == 2 ? .2 : .1,
+          category: '测试',
+          occurredAt: DateTime(2026, 12, i),
+          note: '',
+          accountId: 1,
+        ),
+      );
+    }
+    await _open(tester, controller);
+    expect(find.text('余额 ¥0.00'), findsOneWidget);
+    expect(find.text('余额 ¥-0.00'), findsNothing);
+  });
+}
+
+Future<void> _open(WidgetTester tester, LedgerController controller) async {
+  await tester.pumpWidget(MaterialApp(home: AccountsPage(controller: controller)));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('测试账户').first);
+  await tester.pumpAndSettle();
+  expect(tester.takeException(), isNull);
 }
