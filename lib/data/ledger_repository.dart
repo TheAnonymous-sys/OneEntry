@@ -9,6 +9,7 @@ import '../utils/member_debt_calculator.dart';
 import 'app_database.dart';
 
 part 'wallet_allowances.dart';
+part 'wallet_review.dart';
 
 enum BudgetSource { unset, monthly, recurring }
 
@@ -98,6 +99,7 @@ class LedgerSnapshot {
     required this.categoryBudgets,
     required this.memberBudgets,
     required this.recurringRules,
+    this.legacyWalletThrough = 0,
     this.walletAllowances = const <WalletAllowance>[],
     required this.categories,
     required this.multiEnabled,
@@ -129,6 +131,7 @@ class LedgerSnapshot {
   final Map<String, double> categoryBudgets;
   final Map<int, double> memberBudgets;
   final List<RecurringRule> recurringRules;
+  final int legacyWalletThrough;
   final List<WalletAllowance> walletAllowances;
   final List<LedgerCategory> categories;
   final bool multiEnabled;
@@ -298,6 +301,14 @@ class LedgerRepository {
           for (final Map<String, Object?> account in accounts)
             account['id'] as int: account['opening_balance_minor'] as int,
         };
+        // Imported history may cover only part of a bank account's lifetime.
+        final imported = (await txn.rawQuery('''
+          SELECT account_id AS id FROM transactions WHERE source_app IS NOT NULL
+          UNION SELECT to_account_id FROM transactions WHERE source_app IS NOT NULL
+          UNION SELECT f.account_id FROM transaction_fundings f
+          JOIN transactions t ON f.transaction_id = t.id WHERE t.source_app IS NOT NULL
+          UNION SELECT id FROM accounts WHERE uuid LIKE 'tonglv-account-%'
+        ''')).map((row) => row['id']).whereType<int>().toSet();
         final Set<int> unreliableAccounts = <int>{};
         final List<Map<String, Object?>> reconstructionRows = await txn
             .rawQuery('''
@@ -435,7 +446,7 @@ class LedgerRepository {
               (kind != AccountKind.asset || rebuilt >= 0) &&
               (kind != AccountKind.loan || rebuilt <= 0) &&
               (kind != AccountKind.credit || rebuilt >= -limit);
-          if (valid) {
+          if (valid && !imported.contains(id)) {
             await txn.update(
               'accounts',
               <String, Object?>{
@@ -462,7 +473,9 @@ class LedgerRepository {
               entityType: 'account',
               entityId: '$id',
               action: 'needs_review',
-              reason: '按流水重建的余额不符合账户类型约束，未自动修改',
+              reason: imported.contains(id)
+                ? '账户包含导入流水，期初金额或历史可能不完整，已保留当前余额'
+                : '按流水重建的余额不符合账户类型约束，未自动修改',
               before: <String, Object?>{
                 'balance_minor': actual,
                 'rebuilt_minor': rebuilt,
@@ -870,6 +883,7 @@ class LedgerRepository {
           int.tryParse(settings['daily_reminder_minute'] ?? '') ?? 0,
       categoryBudgets: budgetData.categories,
       memberBudgets: budgetData.members,
+      legacyWalletThrough: int.tryParse(settings['legacy_wallet_through'] ?? '') ?? 0,
       walletAllowances: (await db.query(
         'wallet_allowances',
         orderBy: 'enabled DESC, next_due, uuid',
@@ -1273,6 +1287,9 @@ class LedgerRepository {
     await db.transaction((Transaction txn) async {
       final LedgerEntry? current = await _entryById(txn, previous.id);
       if (current == null) throw StateError('账目已被删除，请刷新后重试');
+      if (current.type == EntryType.adjustment || next.type == EntryType.adjustment) {
+        throw StateError('余额调整请通过账户余额更正');
+      }
       if (!_sameEntryVersion(previous, current)) {
         throw StateError('账目已在其他位置被修改，请刷新后重试');
       }
@@ -1381,7 +1398,7 @@ class LedgerRepository {
         transactionUuid: uuidRows.first['uuid'] as String,
         action: 'updated',
         actorMemberId: next.recordedByMemberId,
-        summary: _entryUpdateSummary(current, next),
+        summary: _entryUpdateSummary(current, next, walletSources),
         occurredAt: now,
       );
     });
@@ -2683,6 +2700,7 @@ class LedgerRepository {
       if (sourceVersion < 6) await _backfillV6Tables(txn);
       if (sourceVersion < 7) await _backfillV7Tables(txn);
       if (sourceVersion < 8) await _backfillV8Tables(txn);
+      if (sourceVersion < 12) await AppDatabase.markLegacyWalletEntries(txn);
     });
   }
 
@@ -3273,6 +3291,8 @@ class LedgerRepository {
       recorderIds: recorderIds,
       recurring: row['recurring_rule_id'] != null,
       recurringFrequency: (row['recurring_frequency'] as String?) ?? 'month',
+      enteredAt: DateTime.fromMillisecondsSinceEpoch(row['created_at'] as int),
+      entryUuid: row['uuid'] as String,
       adjustmentDelta: ((row['adjustment_delta_minor'] as int?) ?? 0) / 100,
     );
   }
@@ -3829,7 +3849,7 @@ class LedgerRepository {
     });
   }
 
-  String _entryUpdateSummary(LedgerEntry previous, LedgerEntry next) {
+  String _entryUpdateSummary(LedgerEntry previous, LedgerEntry next, List<WalletSource> sources) {
     final List<String> changes = <String>[];
     if (_minor(previous.amount) != _minor(next.amount)) changes.add('金额');
     if (previous.category != next.category) changes.add('分类');
@@ -3847,7 +3867,16 @@ class LedgerRepository {
         previous.accountId != next.accountId) {
       changes.add('账户');
     }
-    if (previous.walletSources.length != next.walletSources.length) {
+    Map<int?, int> totals(List<WalletSource> sources) {
+      final values = <int?, int>{};
+      for (final s in sources) {
+        values[s.sourceMemberId] = (values[s.sourceMemberId] ?? 0) + _minor(s.amount);
+      }
+      return values;
+    }
+    final before = totals(previous.walletSources);
+    final after = totals(sources);
+    if (before.length != after.length || before.keys.any((id) => before[id] != after[id])) {
       changes.add('荷包来源');
     }
     if (previous.initiatedByMemberId != next.initiatedByMemberId) {

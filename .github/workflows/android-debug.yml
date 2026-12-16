@@ -79,8 +79,8 @@ jobs:
       - name: Check Dart formatting
         shell: bash
         run: |
-          dart format lib test/wallet_allowances_test.dart test/entry_sheet_smoke_test.dart
-          git diff --exit-code -- lib test/wallet_allowances_test.dart test/entry_sheet_smoke_test.dart
+          dart format lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart
+          git diff --exit-code -- lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart
 
       - name: Test reminder scheduling
         run: |

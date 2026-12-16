@@ -159,6 +159,8 @@ class LedgerEntry {
     this.recorderIds = const <int>[],
     this.recurring = false,
     this.recurringFrequency = 'month',
+    this.enteredAt,
+    this.entryUuid,
     this.adjustmentDelta = 0,
   });
 
@@ -182,6 +184,8 @@ class LedgerEntry {
   final List<int> recorderIds;
   final bool recurring;
   final String recurringFrequency;
+  final DateTime? enteredAt;
+  final String? entryUuid;
   final double adjustmentDelta;
 
   List<int> get effectiveMemberIds => memberShares.isEmpty

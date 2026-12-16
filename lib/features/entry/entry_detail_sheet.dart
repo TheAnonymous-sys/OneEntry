@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/ledger_controller.dart';
 import '../../models/ledger_models.dart';
 import '../../theme/app_theme.dart';
+import 'wallet_review_page.dart';
 
 Future<void> showEntryDetailSheet({
   required BuildContext context,
@@ -68,7 +69,7 @@ Future<void> showEntryDetailSheet({
     context: context,
     useSafeArea: true,
     isScrollControlled: true,
-    builder: (BuildContext sheetContext) => Padding(
+    builder: (BuildContext sheetContext) => SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -90,7 +91,7 @@ Future<void> showEntryDetailSheet({
                 : null,
           ),
           _DetailRow(
-            label: entry.type == EntryType.transfer
+            label: entry.type == EntryType.transfer || entry.type == EntryType.adjustment
                 ? '账户'
                 : entry.type == EntryType.income
                 ? '收款账户'
@@ -116,6 +117,8 @@ Future<void> showEntryDetailSheet({
             _DetailRow(label: '发起者', value: initiator),
           if (recorderIds.isNotEmpty) _DetailRow(label: '记录者', value: recorder),
           _DetailRow(label: '时间', value: _dateTime(entry.occurredAt)),
+          if(entry.enteredAt!=null && !DateUtils.isSameDay(entry.enteredAt,entry.occurredAt))
+            _DetailRow(label:'录入时间',value:_dateTime(entry.enteredAt!)),
           _DetailRow(label: '备注', value: entry.note.isEmpty ? '无' : entry.note),
           if (entry.type == EntryType.expense && entry.outsideBudget)
             _DetailRow(
@@ -172,8 +175,17 @@ Future<void> showEntryDetailSheet({
             )
           else
             const Text(
-              '余额调整记录请到账户编辑中修改',
+              '余额调整记录的是当时的差额，不向成员荷包入账。余额有误可到账户中更正，原记录会保留。',
               style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
+            ),
+          if(entry.type==EntryType.adjustment || (entry.type==EntryType.income && entry.walletSources.any((s)=>!s.common)))
+            TextButton.icon(
+              icon:const Icon(Icons.account_balance_wallet_outlined),
+              label:Text(editable?'转回公共资金并核对相关支出':'核对本账户的入账荷包'),
+              onPressed:(){
+                Navigator.pop(sheetContext);
+                WalletReviewPage.open(context,controller,accountId:entry.accountId,income:editable?entry:null);
+              },
             ),
         ],
       ),

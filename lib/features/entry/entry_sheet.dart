@@ -4,6 +4,7 @@ import '../../data/ledger_controller.dart';
 import '../../models/ledger_models.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/amount_expression.dart';
+import 'wallet_review_page.dart';
 
 class EntrySheet extends StatefulWidget {
   const EntrySheet({
@@ -242,6 +243,30 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       payerShares,
     );
     if (walletSources == null || !mounted) return;
+    if (_publicIncome && widget.initial != null) {
+      final previous = widget.controller.entries.where((e) => e.id == widget.initial!.id).firstOrNull;
+      if (previous != null && previous.type == EntryType.income) {
+        final requiredCents = <int,int>{};
+        for (final part in previous.walletSources) {
+          final id = part.sourceMemberId;
+          if (id != null) requiredCents[id] = (requiredCents[id] ?? 0) + (part.amount * 100).round();
+        }
+        if (requiredCents.entries.any((item)=>item.value > ((widget.controller.memberWallets[item.key]??0)*100).round())) {
+          final review = await showDialog<bool>(context: context,builder:(context)=>AlertDialog(
+            title:const Text('部分收入已从荷包支出或转移'),
+            content:const Text('当前荷包余额不足以直接转回。可以一起核对原收入和相关支出。确认转回只会修改荷包，本页其他改动不会保存。'),
+            actions:[
+              TextButton(onPressed:()=>Navigator.pop(context),child:const Text('继续编辑')),
+              FilledButton(onPressed:()=>Navigator.pop(context,true),child:const Text('一起核对')),
+            ],
+          ));
+          if (!mounted || review!=true) return;
+          final applied=await WalletReviewPage.open(context,widget.controller,income:previous);
+          if (mounted && applied==true) Navigator.pop(context);
+          return;
+        }
+      }
+    }
     Navigator.of(context).pop(
       LedgerEntry(
         id: widget.initial?.id ?? 0,

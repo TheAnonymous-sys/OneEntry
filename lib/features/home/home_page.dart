@@ -7,6 +7,7 @@ import '../../models/ledger_models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/swipe_action_tile.dart';
 import '../entry/entry_detail_sheet.dart';
+import '../entry/wallet_review_page.dart';
 import '../entry/entry_sheet.dart' show categoryIconFromKey;
 import 'period_picker_sheet.dart';
 
@@ -275,6 +276,14 @@ class _HomePageState extends State<HomePage> {
                               padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                               child: Column(
                                 children: <Widget>[
+                                  if (widget.controller.legacyWalletIncomes.isNotEmpty)
+                                    Card(child:ListTile(
+                                      leading:const Icon(Icons.account_balance_wallet_outlined),
+                                      title:Text('有 ${widget.controller.legacyWalletIncomes.length} 笔旧收入存入了成员荷包'),
+                                      subtitle:const Text('点此核对去向，升级未重新分配'),
+                                      trailing:const Icon(Icons.chevron_right),
+                                      onTap:()=>WalletReviewPage.open(context,widget.controller),
+                                    )),
                                   _SummaryCard(
                                     income: income,
                                     expense: expense,

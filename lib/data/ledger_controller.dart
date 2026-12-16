@@ -14,6 +14,16 @@ class LedgerController extends ChangeNotifier {
   final List<MemberDebt> memberDebts = <MemberDebt>[];
   final List<MemberDebtSettlement> debtSettlements = <MemberDebtSettlement>[];
   final List<LedgerEntry> entries = <LedgerEntry>[];
+  int legacyWalletThrough = 0;
+  List<LedgerEntry> get legacyWalletIncomes => legacyWalletThrough == 0
+      ? const []
+      : entries.where((e) => e.id <= legacyWalletThrough && WalletReview.hasMemberIncome(e)).toList();
+
+  Future<void> moveIncomeToCommon(WalletReview review) async {
+    await _repository.moveIncomeToCommon(review);
+    await initialize();
+  }
+
   final walletAllowances = <WalletAllowance>[];
   final List<RecurringRule> recurringRules = <RecurringRule>[];
   final List<LedgerCategory> categories = <LedgerCategory>[];
@@ -69,6 +79,7 @@ class LedgerController extends ChangeNotifier {
     entries
       ..clear()
       ..addAll(snapshot.entries);
+    legacyWalletThrough = snapshot.legacyWalletThrough;
     walletAllowances
       ..clear()
       ..addAll(snapshot.walletAllowances);
@@ -579,6 +590,9 @@ class LedgerController extends ChangeNotifier {
   Future<void> setPreference(String key, String value) async {
     await _repository.setPreference(key, value);
     switch (key) {
+      case 'legacy_wallet_through':
+        legacyWalletThrough = int.tryParse(value) ?? 0;
+        break;
       case 'current_member_id':
         currentMemberId = int.tryParse(value);
         break;
