@@ -600,7 +600,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         ..clear()
         ..addAll(result);
     });
-    if (_type == EntryType.expense && _showSplit &&
+    if (_type == EntryType.expense &&
+        _showSplit &&
         widget.controller.splitMode == 'custom') {
       await _editPayerSplit(members);
     }
@@ -1925,9 +1926,10 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
     super.initState();
     final int cents = (widget.total * 100).round();
     final int count = widget.members.length;
-    final int equal = cents ~/ count;
+    final int equal = count == 0 ? 0 : cents ~/ count;
     for (final LedgerMember member in widget.members) {
-      final int share = equal + (member == widget.members.last ? cents % count : 0);
+      final int share =
+          equal + (member == widget.members.last ? cents % count : 0);
       _inputs[member.id] = TextEditingController(
         text: (widget.initial[member.id] ?? share / 100).toStringAsFixed(2),
       );
@@ -1949,10 +1951,13 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
       (double sum, TextEditingController input) =>
           sum + (double.tryParse(input.text) ?? 0),
     );
-    final bool complete = (total - widget.total).abs() < .005 &&
+    final bool complete =
+        (total - widget.total).abs() < .005 &&
         _inputs.values.every((input) {
           final value = double.tryParse(input.text);
-          return value != null && value.isFinite && value >= 0 &&
+          return value != null &&
+              value.isFinite &&
+              value >= 0 &&
               (value * 100 - (value * 100).round()).abs() < .000001;
         });
     return FractionallySizedBox(

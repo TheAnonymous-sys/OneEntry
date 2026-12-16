@@ -144,9 +144,11 @@ class _OneEntryAppState extends State<OneEntryApp> {
       return;
     }
     if (action.type == 'wallet_allowances') {
-      await _navigatorKey.currentState!.push<void>(MaterialPageRoute<void>(
-        builder: (_) => RecurringRulesPage(controller: widget.controller),
-      ));
+      await _navigatorKey.currentState!.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => RecurringRulesPage(controller: widget.controller),
+        ),
+      );
       return;
     }
     if (action.type != 'recurring_rule' || action.recurringRuleId == null) {

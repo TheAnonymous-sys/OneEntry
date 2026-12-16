@@ -26,7 +26,9 @@ class RecurringRulesPage extends StatelessWidget {
           ),
         ],
       ),
-      body: controller.recurringRules.isEmpty && controller.walletAllowances.isEmpty
+      body:
+          controller.recurringRules.isEmpty &&
+              controller.walletAllowances.isEmpty
           ? Center(
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
@@ -76,15 +78,20 @@ class RecurringRulesPage extends StatelessWidget {
               children: <Widget>[
                 _allowanceButton(context),
                 for (final rule in controller.walletAllowances)
-                  _AllowanceTile(rule, controller, _scheduleAllowance, key: ValueKey(rule.uuid)),
-                if (controller.recurringRules.isNotEmpty)
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
-                  child: Text(
-                    '到期时发送提醒，确认后仍由你手动记账',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
+                  _AllowanceTile(
+                    rule,
+                    controller,
+                    _scheduleAllowance,
+                    key: ValueKey(rule.uuid),
                   ),
-                ),
+                if (controller.recurringRules.isNotEmpty)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    child: Text(
+                      '到期时发送提醒，确认后仍由你手动记账',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
+                    ),
+                  ),
                 ...controller.recurringRules.map(
                   (rule) => _RuleTile(
                     rule: rule,
@@ -104,18 +111,30 @@ class RecurringRulesPage extends StatelessWidget {
     onPressed: () async {
       final members = controller.members.where((m) => !m.archived).toList();
       if (members.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('请先添加成员')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('请先添加成员')));
         return;
       }
       final result = await showModalBottomSheet<(int, int, String, DateTime)>(
-        context: context, isScrollControlled: true, useSafeArea: true,
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
         builder: (_) => _AllowanceEditor(members),
       );
       if (result == null || !context.mounted) return;
       try {
-        await controller.addAllowance(memberId: result.$1, cents: result.$2, frequency: result.$3, start: result.$4);
+        await controller.addAllowance(
+          memberId: result.$1,
+          cents: result.$2,
+          frequency: result.$3,
+          start: result.$4,
+        );
       } on StateError catch (e) {
-        if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+        if (context.mounted)
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(e.message)));
         return;
       }
       if (context.mounted) await _scheduleAllowance(context);
@@ -128,7 +147,9 @@ class RecurringRulesPage extends StatelessWidget {
       if (context.mounted) await _ensureNotificationAccess(context);
     } catch (_) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('计划已保存，通知设置失败，请在周期账目中查看待分配计划')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('计划已保存，通知设置失败，请在周期账目中查看待分配计划')),
+        );
       }
     }
   }

@@ -537,7 +537,12 @@ class LedgerController extends ChangeNotifier {
     required String frequency,
     required DateTime start,
   }) async {
-    await _repository.addAllowance(memberId: memberId, cents: cents, frequency: frequency, start: start);
+    await _repository.addAllowance(
+      memberId: memberId,
+      cents: cents,
+      frequency: frequency,
+      start: start,
+    );
     await initialize();
   }
 
