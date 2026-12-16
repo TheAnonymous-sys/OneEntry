@@ -112,7 +112,7 @@ void main() {
       start: DateTime.now().add(const Duration(days: 2)),
     );
     await expectLater(repo.confirmAllowance(future), throwsStateError);
-    final next = WalletAllowance.onOrAfter;
+    const next = WalletAllowance.onOrAfter;
     expect(
       next(DateTime(2024, 1, 31), 'month', DateTime(2024, 2, 1)),
       DateTime(2024, 2, 29),
@@ -168,7 +168,9 @@ void main() {
     final result = await repo.load();
     expect(result.commonFund, 20);
     expect(result.memberWallets[other], 0);
-    expect(result.entries.single.walletSources.single.common, isTrue);
+    final sources = result.entries.single.walletSources;
+    expect(sources.every((s) => s.common && s.payerMemberId == other), isTrue);
+    expect(sources.fold<double>(0, (sum, s) => sum + s.amount), 10);
     expect(result.entries.single.memberIds, [other]);
   });
 
@@ -189,13 +191,13 @@ void main() {
         .firstWhere((item) => item.type == EntryType.income);
     await repo.updateEntry(
       await income(),
-      entry(EntryType.income, 30, wallets: wallets, note: '修订'),
+      entry(EntryType.income, 30, note: '修订'),
     );
     expect((await income()).note, '修订');
     await expectLater(
       repo.updateEntry(
         await income(),
-        entry(EntryType.income, 30, wallets: [WalletSource(amount: 30)]),
+        entry(EntryType.income, 30, wallets: const [WalletSource(amount: 30)]),
       ),
       throwsStateError,
     );

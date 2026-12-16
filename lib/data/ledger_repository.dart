@@ -1175,12 +1175,7 @@ class LedgerRepository {
     return db.transaction((Transaction txn) async {
       final List<EntryFunding> fundings = await _resolveFundings(txn, draft);
       final List<MemberShare> memberShares = _resolvedMemberShares(draft);
-      final List<WalletSource> walletSources =
-          draft.type == EntryType.income && draft.walletSources.isEmpty
-          ? _retargetWalletSources([
-              WalletSource(amount: draft.amount),
-            ], memberShares)
-          : _resolvedWalletSources(draft, memberShares);
+      final walletSources = _walletSourcesForWrite(draft, memberShares);
       final int? categoryId = draft.type == EntryType.transfer
           ? null
           : await _categoryId(txn, draft.category, now, type: draft.type);
@@ -1294,9 +1289,10 @@ class LedgerRepository {
       }
       final List<EntryFunding> fundings = await _resolveFundings(txn, next);
       final List<MemberShare> memberShares = _resolvedMemberShares(next);
-      final List<WalletSource> walletSources = _resolvedWalletSources(
+      final walletSources = _walletSourcesForWrite(
         next,
         memberShares,
+        previous: current,
       );
       final int? categoryId = next.type == EntryType.transfer
           ? null
@@ -3588,6 +3584,32 @@ class LedgerRepository {
         'member_id': memberId,
       });
     }
+  }
+
+  List<WalletSource> _walletSourcesForWrite(
+    LedgerEntry entry,
+    List<MemberShare> shares, {
+    LedgerEntry? previous,
+  }) {
+    if (entry.type != EntryType.income || entry.walletSources.isNotEmpty) {
+      return _resolvedWalletSources(entry, shares);
+    }
+    int? target;
+    if (previous != null && previous.type == EntryType.income) {
+      final original = _resolvedWalletSources(
+        previous,
+        _resolvedMemberShares(previous),
+      );
+      if (_minor(previous.amount) == _minor(entry.amount)) {
+        return _retargetWalletSources(original, shares);
+      }
+      final ids = original.map((source) => source.sourceMemberId).toSet();
+      if (ids.length > 1) throw StateError('修改金额时请重新选择入账荷包');
+      target = ids.firstOrNull;
+    }
+    return _retargetWalletSources([
+      WalletSource(sourceMemberId: target, amount: entry.amount),
+    ], shares);
   }
 
   List<WalletSource> _resolvedWalletSources(

@@ -4,9 +4,44 @@ import 'package:yibi/data/app_database.dart';
 import 'package:yibi/data/ledger_controller.dart';
 import 'package:yibi/data/ledger_repository.dart';
 import 'package:yibi/features/entry/entry_sheet.dart';
+import 'package:yibi/features/recurring/recurring_rules_page.dart';
 import 'package:yibi/models/ledger_models.dart';
 
 void main() {
+  testWidgets('定期分配先确认，取消和打开页面均不转账', (tester) async {
+    final controller = _PlanController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(home: RecurringRulesPage(controller: controller)),
+    );
+    await tester.tap(find.text('定期分配荷包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<int>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('甲').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '1.005');
+    await tester.tap(find.byTooltip('保存'));
+    await tester.pumpAndSettle();
+    expect(controller.walletAllowances, isEmpty);
+    await tester.enterText(find.byType(TextField), '12.34');
+    await tester.tap(find.byTooltip('保存'));
+    await tester.pumpAndSettle();
+    expect(controller.walletAllowances.single.cents, 1234);
+    expect(controller.walletAllowances.single.memberId, 1);
+    expect(controller.confirmations, 0);
+    await tester.tap(find.text('分配到荷包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(controller.confirmations, 0);
+    await tester.tap(find.text('分配到荷包'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('确认分配'));
+    await tester.pumpAndSettle();
+    expect(controller.confirmations, 1);
+  });
+
   testWidgets('记一笔页面可以正常渲染', (WidgetTester tester) async {
     final LedgerController controller = LedgerController(
       LedgerRepository(AppDatabase()),
@@ -792,4 +827,40 @@ class _EntryHarness extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _PlanController extends LedgerController {
+  _PlanController() : super(LedgerRepository(AppDatabase())) {
+    members.add(LedgerMember(id: 1, name: '甲', colorValue: 1));
+  }
+
+  int confirmations = 0;
+
+  @override
+  Future<void> addAllowance({
+    required int memberId,
+    required int cents,
+    required String frequency,
+    required DateTime start,
+  }) async {
+    final date = start.toIso8601String().split('T').first;
+    walletAllowances.add(
+      WalletAllowance.fromRow({
+        'uuid': 'test',
+        'member_id': memberId,
+        'amount_minor': cents,
+        'frequency': frequency,
+        'anchor_date': date,
+        'next_due': date,
+        'enabled': 1,
+        'revision': 0,
+      }),
+    );
+    notifyListeners();
+  }
+
+  @override
+  Future<void> confirmAllowance(WalletAllowance rule) async {
+    confirmations++;
+  }
 }
