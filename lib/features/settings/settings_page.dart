@@ -618,7 +618,7 @@ class _SettingsPageState extends State<SettingsPage>
       if (status.nextAt != null && status.count == 7)
         '下次计划 ${_formatSnapshotTime(status.nextAt!)}'
       else if (status.error == null)
-        '插件已登记 ${status.count}/7 个星期提醒',
+        '每周 7 天，已登记 ${status.count} 天',
       if (status.observedAt != null)
         '上次在通知栏检测到 ${_formatSnapshotTime(status.observedAt!)}',
     ].join('；');
@@ -657,7 +657,7 @@ class _SettingsPageState extends State<SettingsPage>
       if (status?.restricted == true) '系统已限制后台运行',
       if (_exactAlarmAllowed != null)
         _exactAlarmAllowed! ? '可用精确闹钟' : '普通闹钟可能延迟',
-      if (status?.importance != null) '渠道级别 ${status!.importance!.name}',
+      if (status?.channelLabel != null) status!.channelLabel!,
       if (status?.error != null) status!.error!,
     ];
     final choice = await showModalBottomSheet<String>(

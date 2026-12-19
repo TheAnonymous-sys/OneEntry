@@ -46,6 +46,13 @@ class DailyReminderStatus {
   final bool probePending;
   final bool? enabled, restricted;
   final Importance? importance;
+  String? get channelLabel => switch (importance) {
+    Importance.none => '提醒渠道已关闭',
+    Importance.min || Importance.low => '提醒渠道为静默级别',
+    Importance.defaultImportance => '提醒渠道为默认级别，可能不悬浮',
+    Importance.high || Importance.max => '提醒渠道为高优先级',
+    _ => null,
+  };
   final int count;
   final String? error;
 }
@@ -246,7 +253,7 @@ class NotificationService {
         await _updateZone();
         final controller = _controller;
         if (controller == null) return;
-        await _sync(controller, refresh || _refreshDaily);
+        await _sync(controller, refresh);
         _refreshDaily = false;
         _problem = null;
       } on Object catch (e) {
@@ -318,7 +325,23 @@ class NotificationService {
           ? 'w${s.at.weekday}-${s.at.hour}-${s.at.minute}'
           : s.at.millisecondsSinceEpoch.toString();
       final payload = '${s.action}|${tz.local.name}|$exact|$stamp';
-      if (!(refresh && s.weekly) &&
+      // Cold start can repair a lost weekday schedule, but don't replace a
+      // delayed alarm in the first hour after its deadline with next week's.
+      final todayAt = DateTime(
+        now.year,
+        now.month,
+        now.day,
+        s.at.hour,
+        s.at.minute,
+      );
+      final since = now.difference(todayAt);
+      final settling =
+          s.weekly &&
+          s.at.weekday == now.weekday &&
+          !since.isNegative &&
+          since < const Duration(hours: 1);
+      if (!refresh &&
+          !(_refreshDaily && s.weekly && !settling) &&
           old?.payload == payload &&
           old?.title == s.title &&
           old?.body == s.body)
@@ -351,7 +374,16 @@ class NotificationService {
     bool exact, {
     bool weekly = false,
   }) async {
-    final date = tz.TZDateTime.from(at, tz.local);
+    final date = id == _probe
+        ? tz.TZDateTime.from(at, tz.local)
+        : tz.TZDateTime(
+            tz.local,
+            at.year,
+            at.month,
+            at.day,
+            at.hour,
+            at.minute,
+          );
     Future<void> send(AndroidScheduleMode mode) => _plugin.zonedSchedule(
       id,
       title,
