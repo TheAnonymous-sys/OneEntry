@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:yibi/services/notification_service.dart';
 import 'package:yibi/data/app_database.dart';
 import 'package:yibi/data/ledger_controller.dart';
 import 'package:yibi/data/ledger_repository.dart';
@@ -71,6 +74,9 @@ void main() {
       320,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('一笔反馈交流群'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('一笔反馈交流群'));
     await tester.pumpAndSettle();
 
@@ -258,29 +264,42 @@ void main() {
   testWidgets('没有精确闹钟权限也能开启每日提醒', (WidgetTester tester) async {
     await tester.binding.setSurfaceSize(const Size(800, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    const MethodChannel channel = MethodChannel('com.junxu.yibi/notifications');
-    bool? scheduled;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (MethodCall call) async {
-          if (call.method == 'requestPermission') return true;
-          if (call.method == 'canScheduleExactAlarms') return false;
-          if (call.method == 'scheduleDaily') {
-            scheduled =
-                (call.arguments as Map<Object?, Object?>)['enabled'] as bool?;
-            return null;
-          }
-          if (call.method == 'dailyReminderStatus') {
-            return <String, int>{};
-          }
-          return null;
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null),
-    );
+    AndroidFlutterLocalNotificationsPlugin.registerWith();
+    SharedPreferences.setMockInitialValues({});
+    const device = MethodChannel('com.junxu.yibi/notifications');
+    const plugin = MethodChannel('dexterous.com/flutter/local_notifications');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final scheduled = <int, Map>{};
+    messenger.setMockMethodCallHandler(device, (call) async {
+      if (call.method == 'systemTimeZone') return 'Asia/Shanghai';
+      if (call.method == 'notificationDiagnostics')
+        return {'active': {}, 'restricted': false};
+      return null;
+    });
+    messenger.setMockMethodCallHandler(plugin, (call) async {
+      if (call.method == 'initialize' ||
+          call.method == 'areNotificationsEnabled')
+        return true;
+      if (call.method == 'getNotificationChannels') return [];
+      if (call.method == 'canScheduleExactNotifications') return false;
+      if (call.method == 'pendingNotificationRequests')
+        return scheduled.values.toList();
+      if (call.method == 'zonedSchedule') {
+        final args = call.arguments as Map;
+        scheduled[args['id'] as int] = args;
+      }
+      return null;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(plugin, null);
+      messenger.setMockMethodCallHandler(device, null);
+    });
     final _ReminderRepository repository = _ReminderRepository();
     final LedgerController controller = LedgerController(repository);
     addTearDown(controller.dispose);
+    NotificationService.bind(controller);
+    addTearDown(() => NotificationService.unbind(controller));
 
     await tester.pumpWidget(
       MaterialApp(home: SettingsPage(controller: controller)),
@@ -290,7 +309,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.enabled, isTrue);
-    expect(scheduled, isTrue);
+    expect(scheduled, hasLength(7));
+    for (final args in scheduled.values) {
+      expect(
+        args['platformSpecifics']['scheduleMode'],
+        'inexactAllowWhileIdle',
+      );
+    }
+    expect(find.text('通知与锁屏测试'), findsOneWidget);
     expect(controller.dailyReminderEnabled, isTrue);
     expect(find.text('提升提醒准时性（可选）'), findsOneWidget);
   });
