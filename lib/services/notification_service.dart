@@ -95,7 +95,7 @@ class NotificationService {
       _launchEvents.stream;
   static Future<void>? _init;
   static bool _launchRead = false;
-  static Future<void> _tail = Future.value();
+  static Future<void>? _tail;
   static LedgerController? _controller;
   static String? _lastInputs;
   static String? _problem;
@@ -247,7 +247,7 @@ class NotificationService {
   static Future<void> scheduleRecurringCheck({bool refresh = false}) {
     if (!_supported || _controller == null) return Future.value();
     // Serialize changes, including edits made while a permission dialog was open.
-    _tail = _tail.then((_) async {
+    final task = (_tail ?? Future<void>.value()).then((_) async {
       try {
         await initialize();
         await _updateZone();
@@ -264,7 +264,10 @@ class NotificationService {
         changes.value++;
       }
     });
-    return _tail;
+    _tail = task;
+    return task.whenComplete(() {
+      if (identical(_tail, task)) _tail = null;
+    });
   }
 
   static Future<void> _sync(LedgerController c, bool refresh) async {
