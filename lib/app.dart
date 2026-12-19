@@ -25,13 +25,15 @@ class OneEntryApp extends StatefulWidget {
   State<OneEntryApp> createState() => _OneEntryAppState();
 }
 
-class _OneEntryAppState extends State<OneEntryApp> {
+class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<NotificationLaunchAction>? _notificationSubscription;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NotificationService.bind(widget.controller);
     _notificationSubscription = NotificationService.launchEvents.listen(
       _handleNotificationLaunch,
     );
@@ -47,7 +49,16 @@ class _OneEntryAppState extends State<OneEntryApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(NotificationService.scheduleRecurringCheck());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    NotificationService.unbind(widget.controller);
     _notificationSubscription?.cancel();
     widget.controller.dispose();
     super.dispose();
@@ -155,7 +166,10 @@ class _OneEntryAppState extends State<OneEntryApp> {
       return;
     }
     final List<RecurringRule> rules = widget.controller.recurringRules
-        .where((RecurringRule rule) => rule.id == action.recurringRuleId)
+        .where(
+          (RecurringRule rule) =>
+              rule.enabled && rule.id == action.recurringRuleId,
+        )
         .toList();
     if (rules.isEmpty) return;
     final List<LedgerAccount> accounts = widget.controller.accounts

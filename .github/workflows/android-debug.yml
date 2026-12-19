@@ -52,10 +52,6 @@ jobs:
         shell: bash
         run: flutter pub get
 
-      - name: Check notification dependencies
-        if: github.ref == 'refs/heads/codex/flutter-reminders'
-        run: git diff -- pubspec.lock
-
       - name: Read app version
         shell: bash
         run: |
@@ -84,13 +80,8 @@ jobs:
       - name: Check Dart formatting
         shell: bash
         run: |
-          dart format lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart
-          git diff --exit-code -- lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart
-
-      - name: Test reminder scheduling
-        run: |
-          javac -d "$RUNNER_TEMP/reminder" android/app/src/main/java/com/junxu/yibi/DailyReminderPlan.java tool/DailyReminderPlanTest.java
-          java -cp "$RUNNER_TEMP/reminder" com.junxu.yibi.DailyReminderPlanTest
+          dart format lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart
+          git diff --exit-code -- lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart
 
       - name: Analyze source
         shell: bash
