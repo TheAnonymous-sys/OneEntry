@@ -36,6 +36,9 @@ class DailyReminderStatus {
     this.probeDue,
     this.probeObserved,
     this.probePending = false,
+    this.useAlarmClock = false,
+    this.probeMode,
+    this.clockConfirmed = false,
     this.enabled,
     this.restricted,
     this.importance,
@@ -43,7 +46,8 @@ class DailyReminderStatus {
     this.error,
   });
   final DateTime? nextAt, observedAt, probeDue, probeObserved;
-  final bool probePending;
+  final bool probePending, useAlarmClock, clockConfirmed;
+  final String? probeMode;
   final bool? enabled, restricted;
   final Importance? importance;
   String? get channelLabel => switch (importance) {
@@ -87,6 +91,9 @@ class NotificationService {
   static const _probe = 3198;
   static const _instant = 3199;
   static const _probeDue = 'reminder.probeDue';
+  static const _clock = 'reminder.useAlarmClock';
+  static const _probeMode = 'reminder.probeMode';
+  static const _confirmedDue = 'reminder.confirmedDue';
   static const _probeSeen = 'reminder.probeSeen';
   static const _lastSeen = 'reminder.dailySeen';
   static final _launchEvents =
@@ -270,8 +277,18 @@ class NotificationService {
     });
   }
 
+  static Future<void> setAlarmClock(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.setBool(_clock, enabled)) {
+      throw StateError('无法保存闹钟模式');
+    }
+    await scheduleRecurringCheck();
+  }
+
   static Future<void> _sync(LedgerController c, bool refresh) async {
     final exact = await canScheduleExactAlarms();
+    final prefs = await SharedPreferences.getInstance();
+    final clock = exact && prefs.getBool(_clock) == true;
     final pending = {
       for (final request in await _plugin.pendingNotificationRequests())
         if (ReminderPlan.owns(request.id)) request.id: request,
@@ -327,7 +344,9 @@ class NotificationService {
       final stamp = s.weekly
           ? 'w${s.at.weekday}-${s.at.hour}-${s.at.minute}'
           : s.at.millisecondsSinceEpoch.toString();
-      final payload = '${s.action}|${tz.local.name}|$exact|$stamp';
+      final useClock = clock && ReminderPlan.isDaily(s.id);
+      final mode = useClock ? 'clock' : exact.toString();
+      final payload = '${s.action}|${tz.local.name}|$mode|$stamp';
       // Cold start can repair a lost weekday schedule, but don't replace a
       // delayed alarm in the first hour after its deadline with next week's.
       final todayAt = DateTime(
@@ -358,6 +377,7 @@ class NotificationService {
           payload,
           exact,
           weekly: s.weekly,
+          useClock: useClock,
         );
       } on Object catch (e) {
         firstError ??= e;
@@ -368,7 +388,7 @@ class NotificationService {
     if (firstError != null) throw firstError;
   }
 
-  static Future<void> _schedule(
+  static Future<AndroidScheduleMode> _schedule(
     int id,
     DateTime at,
     String title,
@@ -376,6 +396,7 @@ class NotificationService {
     String payload,
     bool exact, {
     bool weekly = false,
+    bool useClock = false,
   }) async {
     final date = id == _probe
         ? tz.TZDateTime.from(at, tz.local)
@@ -394,20 +415,26 @@ class NotificationService {
       date,
       _details,
       androidScheduleMode: mode,
-      payload: payload,
+      payload: mode == AndroidScheduleMode.inexactAllowWhileIdle && exact
+          ? payload.replaceFirst(RegExp(r'\|(true|clock)\|'), '|false|')
+          : payload,
       matchDateTimeComponents: weekly
           ? DateTimeComponents.dayOfWeekAndTime
           : null,
     );
     if (exact) {
       try {
-        await send(AndroidScheduleMode.exactAllowWhileIdle);
-        return;
+        final mode = useClock
+            ? AndroidScheduleMode.alarmClock
+            : AndroidScheduleMode.exactAllowWhileIdle;
+        await send(mode);
+        return mode;
       } on PlatformException catch (e) {
         if (e.code != 'exact_alarms_not_permitted') rethrow;
       }
     }
     await send(AndroidScheduleMode.inexactAllowWhileIdle);
+    return AndroidScheduleMode.inexactAllowWhileIdle;
   }
 
   static Future<void> test({required bool delayed}) async {
@@ -418,19 +445,43 @@ class NotificationService {
     }
     await _updateZone();
     final prefs = await SharedPreferences.getInstance();
+    final exact = await canScheduleExactAlarms();
+    final clock = prefs.getBool(_clock) == true;
     final at = DateTime.now().add(const Duration(minutes: 2));
     await _plugin.cancel(_probe);
     await prefs.remove(_probeDue);
     await prefs.remove(_probeSeen);
-    await _schedule(
+    await prefs.remove(_probeMode);
+    await prefs.remove(_confirmedDue);
+    final mode = await _schedule(
       _probe,
       at,
       '锁屏测试通知',
       '系统已触发一笔的定时测试',
       'probe|${at.millisecondsSinceEpoch}',
-      await canScheduleExactAlarms(),
+      exact,
+      useClock: clock,
     );
+    await prefs.setString(_probeMode, mode.name);
     await prefs.setInt(_probeDue, at.millisecondsSinceEpoch);
+    if (mode == AndroidScheduleMode.alarmClock) {
+      await _checkClock(prefs);
+    }
+  }
+
+  // Android exposes only the next alarm. A different or absent result is
+  // inconclusive. Keep a positive match so it survives the scheduled time.
+  static Future<void> _checkClock(SharedPreferences prefs) async {
+    final due = prefs.getInt(_probeDue);
+    if (due == null || prefs.getInt(_confirmedDue) == due) return;
+    try {
+      final next = await _device.invokeMethod<int>('nextOwnAlarmClock');
+      if (next != null && (next - due).abs() < 1000) {
+        await prefs.setInt(_confirmedDue, due);
+      }
+    } on Object catch (e) {
+      debugPrint('Alarm clock verification unavailable: $e');
+    }
   }
 
   static Future<DailyReminderStatus> dailyReminderStatus() async {
@@ -459,8 +510,18 @@ class NotificationService {
       return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
     }
 
+    final mode = prefs.getString(_probeMode);
+    if (mode == AndroidScheduleMode.alarmClock.name) {
+      await _checkClock(prefs);
+    }
     final c = _controller;
     return DailyReminderStatus(
+      useAlarmClock: prefs.getBool(_clock) == true,
+      probeMode: mode,
+      clockConfirmed:
+          mode == AndroidScheduleMode.alarmClock.name &&
+          prefs.containsKey(_probeDue) &&
+          prefs.getInt(_probeDue) == prefs.getInt(_confirmedDue),
       nextAt: c == null || !c.dailyReminderEnabled
           ? null
           : ReminderPlan.nextClock(

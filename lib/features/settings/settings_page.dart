@@ -243,14 +243,15 @@ class _SettingsPageState extends State<SettingsPage>
                       trailing: const Icon(Icons.chevron_right),
                       onTap: _diagnose,
                     ),
-                    if (_exactAlarmAllowed == false &&
-                        (widget.controller.dailyReminderEnabled ||
-                            widget.controller.recurringRules.any(
-                              (r) => r.enabled,
-                            ) ||
-                            widget.controller.walletAllowances.any(
-                              (w) => w.enabled,
-                            )))
+                    SwitchListTile(
+                      title: const Text('系统闹钟模式（实验）'),
+                      subtitle: const Text('仅用于每日提醒和新测试。可能显示为手机的下一次闹钟，并增加耗电。'),
+                      value: _dailyReminderStatus?.useAlarmClock ?? false,
+                      onChanged: _dailyReminderStatus == null
+                          ? null
+                          : _toggleAlarmClock,
+                    ),
+                    if (_exactAlarmAllowed == false)
                       ListTile(
                         title: const Text('提升提醒准时性（可选）'),
                         subtitle: const Text('当前使用普通闹钟，系统可能延迟'),
@@ -694,6 +695,22 @@ class _SettingsPageState extends State<SettingsPage>
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  Future<void> _toggleAlarmClock(bool enabled) async {
+    if (enabled && _exactAlarmAllowed != true) {
+      await _requestExactAlarmPermission();
+      if (!mounted || _exactAlarmAllowed != true) return;
+    }
+    try {
+      await NotificationService.setAlarmClock(enabled);
+      if (mounted) await _refreshReminderStatus();
+    } on Object {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('无法切换系统闹钟模式，请检查权限')),
+      );
+    }
+  }
+
   String _probeSubtitle() {
     final status = _dailyReminderStatus;
     if (status == null) return '正在读取提醒状态…';
@@ -702,16 +719,22 @@ class _SettingsPageState extends State<SettingsPage>
       if (status.error != null) return status.error!;
       return '检查权限、立即发送或两分钟后提醒';
     }
-    final scheduled = _formatSnapshotTime(status.probeDue!);
+    final mode = switch (status.probeMode) {
+      'alarmClock' => status.clockConfirmed ? '系统闹钟（已核对）' : '系统闹钟（未核实）',
+      'exactAllowWhileIdle' => '精确闹钟',
+      'inexactAllowWhileIdle' => '普通闹钟',
+      _ => '模式未知',
+    };
+    final scheduled = '$mode · ${_formatSnapshotTime(status.probeDue!)}';
     if (status.probeObserved != null) {
-      return '计划 $scheduled，已在 ${_formatSnapshotTime(status.probeObserved!)} 检测到测试通知';
+      return '$scheduled，${_formatSnapshotTime(status.probeObserved!)} 检测到通知';
     }
     if (DateTime.now().isBefore(status.probeDue!) && status.probePending) {
-      return '测试计划 $scheduled，请锁屏等待';
+      return '$scheduled，请锁屏等待';
     }
     return status.probePending
-        ? '计划 $scheduled，插件仍保留此任务，可能延迟'
-        : '计划 $scheduled，未检测到通知，可能已被清除';
+        ? '$scheduled，已过计划时间，插件仍保留任务'
+        : '$scheduled，未检测到通知，可能已被清除';
   }
 
   Future<void> _diagnose() async {
@@ -727,6 +750,8 @@ class _SettingsPageState extends State<SettingsPage>
       if (status?.restricted == true) '系统已限制后台运行',
       if (_exactAlarmAllowed != null)
         _exactAlarmAllowed! ? '可用精确闹钟' : '普通闹钟可能延迟',
+      if (status?.useAlarmClock == true && _exactAlarmAllowed == true)
+        '新测试将使用系统闹钟',
       if (status?.channelLabel != null) status!.channelLabel!,
       if (status?.error != null) status!.error!,
     ];

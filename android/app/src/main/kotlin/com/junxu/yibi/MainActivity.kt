@@ -43,6 +43,11 @@ class MainActivity : FlutterActivity() {
                     retireLegacyAlarms()
                     result.success(null)
                 }
+                "nextOwnAlarmClock" -> {
+                    // Only return this app's next user-visible alarm, never another app's.
+                    val alarm = getSystemService(android.app.AlarmManager::class.java).nextAlarmClock
+                    result.success(alarm?.takeIf { it.showIntent?.creatorPackage == packageName }?.triggerTime)
+                }
                 "notificationDiagnostics" -> {
                     val active = getSystemService(android.app.NotificationManager::class.java)
                         .activeNotifications.associate { it.id.toString() to it.postTime }

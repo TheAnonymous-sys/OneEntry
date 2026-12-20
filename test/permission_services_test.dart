@@ -29,6 +29,7 @@ void main() {
   var allowed = true;
   var exact = true;
   var refuse = false;
+  int? nextClock;
   late LedgerController controller;
 
   setUp(() {
@@ -42,10 +43,12 @@ void main() {
     active.clear();
     exact = true;
     refuse = false;
+    nextClock = null;
     messenger.setMockMethodCallHandler(device, (call) async {
       if (call.method == 'systemTimeZone') return 'Asia/Shanghai';
       if (call.method == 'notificationDiagnostics')
         return {'active': active, 'restricted': false};
+      if (call.method == 'nextOwnAlarmClock') return nextClock;
       if (call.method == 'retireLegacyAlarms') return null;
       throw UnsupportedError(call.method);
     });
@@ -72,8 +75,8 @@ void main() {
         case 'zonedSchedule':
           final args = call.arguments as Map;
           if (refuse &&
-              args['platformSpecifics']['scheduleMode'] ==
-                  'exactAllowWhileIdle') {
+              args['platformSpecifics']['scheduleMode'] !=
+                  'inexactAllowWhileIdle') {
             throw PlatformException(code: 'exact_alarms_not_permitted');
           }
           pending[args['id'] as int] = args;
@@ -164,6 +167,73 @@ void main() {
     expect(calls.where((m) => m == 'zonedSchedule'), hasLength(21));
     expect(
       pending.values.last['platformSpecifics']['scheduleMode'],
+      'inexactAllowWhileIdle',
+    );
+  });
+
+  test('系统闹钟默认关闭，切换后更新每日计划，保留既有测试', () async {
+    controller.dailyReminderEnabled = true;
+    NotificationService.bind(controller);
+    expect(
+      (await NotificationService.dailyReminderStatus()).useAlarmClock,
+      isFalse,
+    );
+    await NotificationService.test(delayed: true);
+    await NotificationService.setAlarmClock(true);
+    expect(
+      pending[3198]!['platformSpecifics']['scheduleMode'],
+      'exactAllowWhileIdle',
+    );
+    for (final id in [4101, 4102, 4103, 4104, 4105, 4106, 4107]) {
+      expect(pending[id]!['platformSpecifics']['scheduleMode'], 'alarmClock');
+    }
+    await NotificationService.test(delayed: true);
+    expect(pending[3198]!['platformSpecifics']['scheduleMode'], 'alarmClock');
+    final status = await NotificationService.dailyReminderStatus();
+    expect(status.probeMode, 'alarmClock');
+    expect(status.clockConfirmed, isFalse);
+    nextClock = status.probeDue!.millisecondsSinceEpoch + 60000;
+    expect(
+      (await NotificationService.dailyReminderStatus()).clockConfirmed,
+      isFalse,
+    );
+    nextClock = status.probeDue!.millisecondsSinceEpoch;
+    expect(
+      (await NotificationService.dailyReminderStatus()).clockConfirmed,
+      isTrue,
+    );
+    nextClock = null;
+    await NotificationService.setAlarmClock(false);
+    expect(
+      (await NotificationService.dailyReminderStatus()).clockConfirmed,
+      isTrue,
+    );
+    expect(
+      pending[4101]!['platformSpecifics']['scheduleMode'],
+      'exactAllowWhileIdle',
+    );
+    expect(pending.length, 8);
+  });
+
+  test('系统闹钟调用被拒时记录真实降级，权限恢复后修复每日计划', () async {
+    controller.dailyReminderEnabled = true;
+    NotificationService.bind(controller);
+    await NotificationService.dailyReminderStatus();
+    refuse = true;
+    await NotificationService.setAlarmClock(true);
+    await NotificationService.test(delayed: true);
+    final status = await NotificationService.dailyReminderStatus();
+    expect(status.probeMode, 'inexactAllowWhileIdle');
+    expect(status.clockConfirmed, isFalse);
+    expect(
+      pending[4101]!['platformSpecifics']['scheduleMode'],
+      'inexactAllowWhileIdle',
+    );
+    refuse = false;
+    await NotificationService.scheduleRecurringCheck();
+    expect(pending[4101]!['platformSpecifics']['scheduleMode'], 'alarmClock');
+    expect(
+      (await NotificationService.dailyReminderStatus()).probeMode,
       'inexactAllowWhileIdle',
     );
   });
