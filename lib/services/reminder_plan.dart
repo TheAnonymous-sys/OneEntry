@@ -55,15 +55,16 @@ class ReminderSlot {
 }
 
 class ReminderPlan {
-  static const dailyBase = 4100;
+  static const dailyId = 4100;
   static const walletBase = 4200;
   static const billsBase = 100000000;
   static const futureWalletBase = 200000000;
   static const horizon = 90;
 
-  static bool isDaily(int id) => id > dailyBase && id <= dailyBase + 7;
+  static bool isDaily(int id) => id == dailyId;
   static bool owns(int id) =>
       isDaily(id) ||
+      (id > dailyId && id <= dailyId + 7) || // Retire old weekday alarms.
       (id > walletBase && id <= walletBase + 7) ||
       (id >= billsBase && id < 300000000);
 
@@ -78,26 +79,14 @@ class ReminderPlan {
         : DateTime(now.year, now.month, now.day + 1, hour, minute);
   }
 
-  // Seven independent weekday alarms. Missing one broadcast cannot break tomorrow.
-  static List<ReminderSlot> daily(DateTime now, int hour, int minute) {
-    final first = nextClock(now, hour, minute);
-    return List.generate(7, (offset) {
-      final d = DateTime(
-        first.year,
-        first.month,
-        first.day + offset,
-        hour,
-        minute,
-      );
-      return ReminderSlot(
-        dailyBase + d.weekday,
-        d,
-        '记账时间到了',
-        '打开一笔，记录今天的收支吧',
-        'new_entry',
-        weekly: true,
-      );
-    });
+  static ReminderSlot daily(DateTime now, int hour, int minute) {
+    return ReminderSlot(
+      dailyId,
+      nextClock(now, hour, minute),
+      '记账时间到了',
+      '打开一笔，记录今天的收支吧',
+      'new_entry',
+    );
   }
 
   // Use actual dates: component matching alone would fire before future anchors

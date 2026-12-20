@@ -110,13 +110,14 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
-  test('每日提醒分七天预排，修改不叠加，关闭时保留独立锁屏测试', () async {
+  test('每日提醒按时间重复，修改不叠加，关闭时保留独立锁屏测试', () async {
     controller.dailyReminderEnabled = true;
     controller.dailyReminderMinute = 15;
     NotificationService.bind(controller);
     final status = await NotificationService.dailyReminderStatus();
     expect(status.error, isNull);
-    expect(status.count, 7);
+    expect(status.count, 1);
+    expect(status.dailyMode, 'true');
     expect(status.nextAt?.minute, 15);
     expect(status.observedAt, isNull);
     for (final args in pending.values) {
@@ -125,14 +126,14 @@ void main() {
       expect(args['platformSpecifics']['scheduleMode'], 'exactAllowWhileIdle');
       expect(
         args['matchDateTimeComponents'],
-        DateTimeComponents.dayOfWeekAndTime.index,
+        DateTimeComponents.time.index,
       );
     }
     await NotificationService.scheduleRecurringCheck();
-    expect(calls.where((m) => m == 'zonedSchedule'), hasLength(7));
+    expect(calls.where((m) => m == 'zonedSchedule'), hasLength(1));
     controller.dailyReminderHour = 21;
     await NotificationService.scheduleRecurringCheck();
-    expect(pending, hasLength(7));
+    expect(pending, hasLength(1));
     expect(pending.values.first['scheduledDateTime'], contains('T21:15'));
     await NotificationService.test(delayed: true);
     controller.dailyReminderEnabled = false;
@@ -151,11 +152,29 @@ void main() {
     );
   });
 
+  test('升级清理旧七天计划，不清理独立测试和其他通知', () async {
+    for (final id in [4101, 4102, 4103, 4104, 4105, 4106, 4107, 3198, 5000]) {
+      pending[id] = {'id': id, 'title': 'old', 'body': '', 'payload': 'old'};
+    }
+    controller.dailyReminderEnabled = true;
+    NotificationService.bind(controller);
+    final status = await NotificationService.dailyReminderStatus();
+    expect(status.count, 1);
+    expect(pending.keys, unorderedEquals([4100, 3198, 5000]));
+    expect(calls.where((m) => m == 'cancel'), hasLength(7));
+    await NotificationService.test(delayed: true);
+    expect(pending[3198]!['matchDateTimeComponents'], isNull);
+    expect(
+      pending[4100]!['matchDateTimeComponents'],
+      DateTimeComponents.time.index,
+    );
+  });
+
   test('无精确权限以及调用时权限被撤回均使用休眠可用的普通闹钟', () async {
     exact = false;
     controller.dailyReminderEnabled = true;
     NotificationService.bind(controller);
-    expect((await NotificationService.dailyReminderStatus()).count, 7);
+    expect((await NotificationService.dailyReminderStatus()).count, 1);
     expect(
       pending.values.first['platformSpecifics']['scheduleMode'],
       'inexactAllowWhileIdle',
@@ -164,7 +183,7 @@ void main() {
     refuse = true;
     await NotificationService.scheduleRecurringCheck(refresh: true);
     expect((await NotificationService.dailyReminderStatus()).error, isNull);
-    expect(calls.where((m) => m == 'zonedSchedule'), hasLength(21));
+    expect(calls.where((m) => m == 'zonedSchedule'), hasLength(3));
     expect(
       pending.values.last['platformSpecifics']['scheduleMode'],
       'inexactAllowWhileIdle',
@@ -184,9 +203,7 @@ void main() {
       pending[3198]!['platformSpecifics']['scheduleMode'],
       'exactAllowWhileIdle',
     );
-    for (final id in [4101, 4102, 4103, 4104, 4105, 4106, 4107]) {
-      expect(pending[id]!['platformSpecifics']['scheduleMode'], 'alarmClock');
-    }
+    expect(pending[4100]!['platformSpecifics']['scheduleMode'], 'alarmClock');
     await NotificationService.test(delayed: true);
     expect(pending[3198]!['platformSpecifics']['scheduleMode'], 'alarmClock');
     final status = await NotificationService.dailyReminderStatus();
@@ -209,10 +226,10 @@ void main() {
       isTrue,
     );
     expect(
-      pending[4101]!['platformSpecifics']['scheduleMode'],
+      pending[4100]!['platformSpecifics']['scheduleMode'],
       'exactAllowWhileIdle',
     );
-    expect(pending.length, 8);
+    expect(pending.length, 2);
   });
 
   test('系统闹钟调用被拒时记录真实降级，权限恢复后修复每日计划', () async {
@@ -224,14 +241,15 @@ void main() {
     await NotificationService.test(delayed: true);
     final status = await NotificationService.dailyReminderStatus();
     expect(status.probeMode, 'inexactAllowWhileIdle');
+    expect(status.dailyMode, 'false');
     expect(status.clockConfirmed, isFalse);
     expect(
-      pending[4101]!['platformSpecifics']['scheduleMode'],
+      pending[4100]!['platformSpecifics']['scheduleMode'],
       'inexactAllowWhileIdle',
     );
     refuse = false;
     await NotificationService.scheduleRecurringCheck();
-    expect(pending[4101]!['platformSpecifics']['scheduleMode'], 'alarmClock');
+    expect(pending[4100]!['platformSpecifics']['scheduleMode'], 'alarmClock');
     expect(
       (await NotificationService.dailyReminderStatus()).probeMode,
       'inexactAllowWhileIdle',
@@ -241,7 +259,7 @@ void main() {
   test('通知和麦克风权限、系统实际通知记录与冷启动路由', () async {
     expect(await NotificationService.notificationsEnabled(), isTrue);
     expect(await NotificationService.canScheduleExactAlarms(), isTrue);
-    active['4101'] = 900;
+    active['4100'] = 900;
     final status = await NotificationService.dailyReminderStatus();
     expect(status.observedAt?.millisecondsSinceEpoch, 900);
     final action = await NotificationService.takeLaunchAction();
@@ -297,7 +315,7 @@ void main() {
     expect(summary.label, '12月20日');
   });
 
-  test('常驻入口默认关闭、独立静默，切换金额和取消不改变七个每日闹钟', () async {
+  test('常驻入口默认关闭、独立静默，切换金额和取消不改变每日闹钟', () async {
     final bar = QuickEntryBar.instance;
     controller.dailyReminderEnabled = true;
     controller.entries.add(entry(1, EntryType.expense, 8.8));
@@ -306,7 +324,7 @@ void main() {
     await bar.refresh();
     await NotificationService.dailyReminderStatus();
     expect(posted, isEmpty);
-    expect(pending, hasLength(7));
+    expect(pending, hasLength(1));
     expect(await bar.select(QuickEntryMode.shortcut), isTrue);
     final plain = posted.single;
     expect(plain['payload'], 'new_entry');
@@ -336,7 +354,7 @@ void main() {
     final count = posted.length;
     await bar.refresh();
     expect(posted, hasLength(count));
-    expect(pending, hasLength(7));
+    expect(pending, hasLength(1));
     expect(calls, isNot(contains('startForegroundService')));
   });
 

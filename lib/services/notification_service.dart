@@ -38,6 +38,7 @@ class DailyReminderStatus {
     this.probePending = false,
     this.useAlarmClock = false,
     this.probeMode,
+    this.dailyMode,
     this.clockConfirmed = false,
     this.enabled,
     this.restricted,
@@ -47,7 +48,7 @@ class DailyReminderStatus {
   });
   final DateTime? nextAt, observedAt, probeDue, probeObserved;
   final bool probePending, useAlarmClock, clockConfirmed;
-  final String? probeMode;
+  final String? probeMode, dailyMode;
   final bool? enabled, restricted;
   final Importance? importance;
   String? get channelLabel => switch (importance) {
@@ -310,7 +311,7 @@ class NotificationService {
     ];
     final plan = [
       if (c.dailyReminderEnabled)
-        ...ReminderPlan.daily(now, c.dailyReminderHour, c.dailyReminderMinute),
+        ReminderPlan.daily(now, c.dailyReminderHour, c.dailyReminderMinute),
       ...ReminderPlan.bills(now, rules),
       ...ReminderPlan.wallets(now, due),
     ];
@@ -341,14 +342,16 @@ class NotificationService {
     Object? firstError;
     for (final s in plan) {
       final old = pending[s.id];
-      final stamp = s.weekly
-          ? 'w${s.at.weekday}-${s.at.hour}-${s.at.minute}'
-          : s.at.millisecondsSinceEpoch.toString();
-      final useClock = clock && ReminderPlan.isDaily(s.id);
+      final daily = ReminderPlan.isDaily(s.id);
+      final time = '${s.at.hour}-${s.at.minute}';
+      var stamp = s.at.millisecondsSinceEpoch.toString();
+      if (daily) stamp = 'd$time';
+      if (s.weekly) stamp = 'w${s.at.weekday}-$time';
+      final useClock = clock && daily;
       final mode = useClock ? 'clock' : exact.toString();
       final payload = '${s.action}|${tz.local.name}|$mode|$stamp';
-      // Cold start can repair a lost weekday schedule, but don't replace a
-      // delayed alarm in the first hour after its deadline with next week's.
+      // Repair lost repeats on cold start without replacing a delayed alarm
+      // during the first hour after its deadline.
       final todayAt = DateTime(
         now.year,
         now.month,
@@ -358,12 +361,11 @@ class NotificationService {
       );
       final since = now.difference(todayAt);
       final settling =
-          s.weekly &&
-          s.at.weekday == now.weekday &&
+          (daily || (s.weekly && s.at.weekday == now.weekday)) &&
           !since.isNegative &&
           since < const Duration(hours: 1);
       if (!refresh &&
-          !(_refreshDaily && s.weekly && !settling) &&
+          !(_refreshDaily && (daily || s.weekly) && !settling) &&
           old?.payload == payload &&
           old?.title == s.title &&
           old?.body == s.body)
@@ -382,7 +384,7 @@ class NotificationService {
       } on Object catch (e) {
         firstError ??= e;
         // Avoid a long sequence of identical platform errors for a large ledger.
-        if (!s.weekly) break;
+        if (!daily && !s.weekly) break;
       }
     }
     if (firstError != null) throw firstError;
@@ -408,6 +410,9 @@ class NotificationService {
             at.hour,
             at.minute,
           );
+    DateTimeComponents? repeat;
+    if (ReminderPlan.isDaily(id)) repeat = DateTimeComponents.time;
+    if (weekly) repeat = DateTimeComponents.dayOfWeekAndTime;
     Future<void> send(AndroidScheduleMode mode) => _plugin.zonedSchedule(
       id,
       title,
@@ -418,9 +423,7 @@ class NotificationService {
       payload: mode == AndroidScheduleMode.inexactAllowWhileIdle && exact
           ? payload.replaceFirst(RegExp(r'\|(true|clock)\|'), '|false|')
           : payload,
-      matchDateTimeComponents: weekly
-          ? DateTimeComponents.dayOfWeekAndTime
-          : null,
+      matchDateTimeComponents: repeat,
     );
     if (exact) {
       try {
@@ -515,7 +518,10 @@ class NotificationService {
       await _checkClock(prefs);
     }
     final c = _controller;
+    final daily = pending.where((r) => ReminderPlan.isDaily(r.id));
+    final parts = daily.firstOrNull?.payload?.split('|');
     return DailyReminderStatus(
+      dailyMode: parts != null && parts.length == 4 ? parts[2] : null,
       useAlarmClock: prefs.getBool(_clock) == true,
       probeMode: mode,
       clockConfirmed:
@@ -533,7 +539,7 @@ class NotificationService {
       probeDue: read(_probeDue),
       probeObserved: read(_probeSeen),
       probePending: pending.any((r) => r.id == _probe),
-      count: pending.where((r) => ReminderPlan.isDaily(r.id)).length,
+      count: daily.length,
       restricted: diagnostics?['restricted'] as bool?,
       importance: await _importance(),
       enabled: await notificationsEnabled(),

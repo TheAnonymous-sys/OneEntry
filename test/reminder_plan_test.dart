@@ -4,26 +4,17 @@ import 'package:yibi/services/notification_service.dart';
 
 void main() {
   final open = DateTime(2026, 12, 19, 20, 49);
-  test(
-    'opening at 20:49 keeps the next 20:00 and all seven weekday identities',
-    () {
-      final slots = ReminderPlan.daily(open, 20, 0);
-      expect(slots.first.at, DateTime(2026, 12, 20, 20));
-      expect(slots.map((s) => s.id).toSet(), {
-        4101,
-        4102,
-        4103,
-        4104,
-        4105,
-        4106,
-        4107,
-      });
-      expect(slots.every((s) => s.weekly && s.action == 'new_entry'), isTrue);
-      final changed = ReminderPlan.daily(open, 21, 10);
-      expect(changed.first.at, DateTime(2026, 12, 19, 21, 10));
-      expect(changed.map((s) => s.id).toSet(), slots.map((s) => s.id).toSet());
-    },
-  );
+  test('daily reminder keeps one identity before and after its time', () {
+    final slot = ReminderPlan.daily(open, 20, 0);
+    expect(slot.at, DateTime(2026, 12, 20, 20));
+    expect(slot.action, 'new_entry');
+    expect(slot.weekly, isFalse);
+    expect(ReminderPlan.isDaily(slot.id), isTrue);
+    final changed = ReminderPlan.daily(open, 21, 10);
+    expect(changed.at, DateTime(2026, 12, 19, 21, 10));
+    expect(changed.id, slot.id);
+    expect(ReminderPlan.owns(4108), isFalse);
+  });
   test('midnight and year rollover never rebook the current minute', () {
     expect(
       ReminderPlan.nextClock(DateTime(2026, 12, 31, 23, 55), 23, 55),

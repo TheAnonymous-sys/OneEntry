@@ -627,13 +627,19 @@ class _SettingsPageState extends State<SettingsPage>
     }
     final DailyReminderStatus? status = _dailyReminderStatus;
     if (status == null) return '正在读取提醒状态…';
+    final mode = switch (status.dailyMode) {
+      'clock' => '系统闹钟',
+      'true' => '精确闹钟',
+      'false' => '普通闹钟',
+      _ => '模式未知',
+    };
     return <String>[
       if (status.enabled == false) '系统通知或记账提醒渠道已关闭',
       if (status.error != null) status.error!,
-      if (status.nextAt != null && status.count == 7)
-        '下次计划 ${_formatSnapshotTime(status.nextAt!)}'
+      if (status.nextAt != null && status.count == 1)
+        '每天重复 · $mode · 下次计划 ${_formatSnapshotTime(status.nextAt!)}'
       else if (status.error == null)
-        '每周 7 天，已登记 ${status.count} 天',
+        '每日计划异常，请在「通知与锁屏测试」中重新安排',
       if (status.observedAt != null)
         '上次在通知栏检测到 ${_formatSnapshotTime(status.observedAt!)}',
     ].join('；');

@@ -113,11 +113,14 @@ jobs:
             echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
           fi
 
-      - name: Isolate the alarm clock trial from earlier test installs
+      - name: Build a separate release-mode daily reminder trial
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         run: |
-          sed -i 's/applicationIdSuffix = ".test"/applicationIdSuffix = ".test.clock"/' android/app/build.gradle.kts
-          sed -i 's/一笔测试版/一笔闹钟测试/' android/app/src/debug/AndroidManifest.xml
+          echo "BUILD_MODE=release" >> "$GITHUB_ENV"
+          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.daily"\n            versionNameSuffix = "-daily-test"' android/app/build.gradle.kts
+          sed -i 's/android:label="一笔"/android:label="一笔每日测试"/' android/app/src/main/AndroidManifest.xml
+          grep -Fq 'applicationIdSuffix = ".test.daily"' android/app/build.gradle.kts
+          grep -Fq 'android:label="一笔每日测试"' android/app/src/main/AndroidManifest.xml
 
       - name: Build smaller APKs by CPU architecture
         shell: bash
@@ -135,8 +138,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         uses: actions/upload-artifact@v4
         with:
-          name: OneEntry-alarm-clock-arm64
-          path: build/app/outputs/flutter-apk/OneEntry-v*-arm64-v8a-debug.apk
+          name: OneEntry-daily-release-arm64
+          path: build/app/outputs/flutter-apk/OneEntry-v*-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -164,7 +167,7 @@ jobs:
             # 一笔 OneEntry ${{ env.APP_VERSION }} 更新公告
 
             ## 提醒与启动
-            - 提前安排未来 7 天的记账提醒，保留备用提醒，修复跨午夜重复提醒和状态误报。
+            - 每日记账按本地时间重复，修改时间后自动替换原计划。
             - 完成账本初始化后再进入首页，减少启动时短暂显示空数据的情况。
 
             ## 账户与账目
