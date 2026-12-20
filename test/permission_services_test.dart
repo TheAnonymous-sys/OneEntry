@@ -7,6 +7,9 @@ import 'package:yibi/data/app_database.dart';
 import 'package:yibi/data/ledger_controller.dart';
 import 'package:yibi/data/ledger_repository.dart';
 import 'package:yibi/services/notification_service.dart';
+import 'package:yibi/services/quick_entry_bar.dart';
+import 'package:yibi/models/ledger_models.dart';
+import 'package:yibi/models/day_summary.dart';
 import 'package:yibi/services/speech_recognition_service.dart';
 
 void main() {
@@ -22,6 +25,8 @@ void main() {
   final pending = <int, Map>{};
   final calls = <String>[];
   final active = <String, int>{};
+  final posted = <Map>[];
+  var allowed = true;
   var exact = true;
   var refuse = false;
   late LedgerController controller;
@@ -30,6 +35,8 @@ void main() {
     debugDefaultTargetPlatformOverride = TargetPlatform.android;
     SharedPreferences.setMockInitialValues({});
     controller = LedgerController(LedgerRepository(AppDatabase()));
+    posted.clear();
+    allowed = true;
     pending.clear();
     calls.clear();
     active.clear();
@@ -46,8 +53,13 @@ void main() {
       calls.add(call.method);
       switch (call.method) {
         case 'initialize':
-        case 'areNotificationsEnabled':
           return true;
+        case 'areNotificationsEnabled':
+        case 'requestNotificationsPermission':
+          return allowed;
+        case 'show':
+          posted.add(call.arguments as Map);
+          return null;
         case 'canScheduleExactNotifications':
           return exact;
         case 'getNotificationChannels':
@@ -86,6 +98,7 @@ void main() {
   });
 
   tearDown(() {
+    QuickEntryBar.instance.unbind(controller);
     NotificationService.unbind(controller);
     controller.dispose();
     for (final channel in [notifications, device, speech]) {
@@ -166,5 +179,103 @@ void main() {
     expect(action?.recurringRuleId, 7);
     expect(await NotificationService.takeLaunchAction(), isNull);
     expect(await SpeechRecognitionService.hasPermission(), isTrue);
+  });
+
+  LedgerEntry entry(
+    int id,
+    EntryType type,
+    double amount, {
+    EntryVisibility visibility = EntryVisibility.all,
+    DateTime? date,
+  }) => LedgerEntry(
+    id: id,
+    type: type,
+    amount: amount,
+    category: '类别',
+    occurredAt: date ?? DateTime.now(),
+    note: '不能放在通知里的备注',
+    accountId: 1,
+    visibility: visibility,
+  );
+
+  test('当日收支只统计公开账目，排除转账、余额调整和跨日记录', () {
+    final date = DateTime(2026, 12, 20);
+    final summary = DaySummary.publicEntries([
+      entry(1, EntryType.income, 12.35, date: date),
+      entry(2, EntryType.expense, 4.2, date: DateTime(2026, 12, 20, 23, 59)),
+      entry(3, EntryType.transfer, 67, date: date),
+      entry(4, EntryType.adjustment, 81, date: date),
+      entry(
+        5,
+        EntryType.income,
+        999,
+        date: date,
+        visibility: EntryVisibility.private,
+      ),
+      entry(
+        6,
+        EntryType.expense,
+        999,
+        date: date,
+        visibility: EntryVisibility.selected,
+      ),
+      entry(7, EntryType.expense, 999, date: DateTime(2026, 12, 21)),
+      entry(8, EntryType.income, 999, date: DateTime(2026, 12, 19, 23, 59)),
+    ], date);
+    expect(summary.incomeCents, 1235);
+    expect(summary.expenseCents, 420);
+    expect(summary.label, '12月20日');
+  });
+
+  test('常驻入口默认关闭、独立静默，切换金额和取消不改变七个每日闹钟', () async {
+    final bar = QuickEntryBar.instance;
+    controller.dailyReminderEnabled = true;
+    controller.entries.add(entry(1, EntryType.expense, 8.8));
+    NotificationService.bind(controller);
+    bar.bind(controller);
+    await bar.refresh();
+    await NotificationService.dailyReminderStatus();
+    expect(posted, isEmpty);
+    expect(pending, hasLength(7));
+    expect(await bar.select(QuickEntryMode.shortcut), isTrue);
+    final plain = posted.single;
+    expect(plain['payload'], 'new_entry');
+    expect(plain.toString(), isNot(contains('8.80')));
+    expect(plain.toString(), isNot(contains('备注')));
+    final config = plain['platformSpecifics'] as Map;
+    expect(config['channelId'], 'ledger_quick_entry');
+    expect(config['ongoing'], isTrue);
+    expect(config['silent'], isTrue);
+    expect(config['autoCancel'], isFalse);
+    expect(config['actions'].single['cancelNotification'], isFalse);
+    expect(config['actions'].single['showsUserInterface'], isTrue);
+    expect(await bar.select(QuickEntryMode.amounts), isTrue);
+    expect(posted.last['body'], contains('8.80'));
+    expect(
+      posted.last['platformSpecifics']['visibility'],
+      NotificationVisibility.secret.index,
+    );
+    expect(posted.last['id'], plain['id']);
+    expect(await bar.select(QuickEntryMode.shortcut), isTrue);
+    bar.unbind(controller);
+    bar.bind(controller);
+    await bar.refresh();
+    expect(bar.mode.value, QuickEntryMode.shortcut);
+    expect(posted.last['body'], isNot(contains('8.80')));
+    expect(await bar.select(QuickEntryMode.off), isTrue);
+    final count = posted.length;
+    await bar.refresh();
+    expect(posted, hasLength(count));
+    expect(pending, hasLength(7));
+    expect(calls, isNot(contains('startForegroundService')));
+  });
+
+  test('拒绝通知权限不会开启常驻入口', () async {
+    allowed = false;
+    final bar = QuickEntryBar.instance;
+    bar.bind(controller);
+    expect(await bar.select(QuickEntryMode.shortcut), isFalse);
+    expect(bar.mode.value, QuickEntryMode.off);
+    expect(posted, isEmpty);
   });
 }

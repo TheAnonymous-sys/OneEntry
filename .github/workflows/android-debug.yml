@@ -113,6 +113,12 @@ jobs:
             echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
           fi
 
+      - name: Isolate the quick entry trial from earlier test installs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
+        run: |
+          sed -i 's/applicationIdSuffix = ".test"/applicationIdSuffix = ".test.quick"/' android/app/build.gradle.kts
+          sed -i 's/一笔测试版/一笔常驻测试/' android/app/src/debug/AndroidManifest.xml
+
       - name: Build smaller APKs by CPU architecture
         shell: bash
         run: flutter build apk --${BUILD_MODE} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
@@ -129,7 +135,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         uses: actions/upload-artifact@v4
         with:
-          name: OneEntry-reminders-arm64
+          name: OneEntry-quick-entry-arm64
           path: build/app/outputs/flutter-apk/OneEntry-v*-arm64-v8a-debug.apk
           if-no-files-found: error
           retention-days: 7

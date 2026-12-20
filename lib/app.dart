@@ -14,6 +14,7 @@ import 'features/settings/settings_page.dart';
 import 'features/statistics/statistics_page.dart';
 import 'models/ledger_models.dart';
 import 'services/notification_service.dart';
+import 'services/quick_entry_bar.dart';
 import 'theme/app_theme.dart';
 
 class OneEntryApp extends StatefulWidget {
@@ -34,6 +35,7 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     NotificationService.bind(widget.controller);
+    QuickEntryBar.instance.bind(widget.controller);
     _notificationSubscription = NotificationService.launchEvents.listen(
       _handleNotificationLaunch,
     );
@@ -51,6 +53,7 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(QuickEntryBar.instance.refresh());
       unawaited(NotificationService.scheduleRecurringCheck());
     }
   }
@@ -58,6 +61,7 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    QuickEntryBar.instance.unbind(widget.controller);
     NotificationService.unbind(widget.controller);
     _notificationSubscription?.cancel();
     widget.controller.dispose();
@@ -70,15 +74,23 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
     );
   }
 
+  bool _adding = false;
+
   Future<void> _addEntry() async {
-    final LedgerEntry? result = await _navigatorKey.currentState!
-        .push<LedgerEntry>(
-          MaterialPageRoute<LedgerEntry>(
-            builder: (_) => EntrySheet(controller: widget.controller),
-          ),
-        );
-    if (result != null) {
-      await _saveNewEntry(result);
+    if (_adding) return;
+    _adding = true;
+    try {
+      final LedgerEntry? result = await _navigatorKey.currentState!
+          .push<LedgerEntry>(
+            MaterialPageRoute<LedgerEntry>(
+              builder: (_) => EntrySheet(controller: widget.controller),
+            ),
+          );
+      if (result != null) {
+        await _saveNewEntry(result);
+      }
+    } finally {
+      _adding = false;
     }
   }
 

@@ -10,6 +10,7 @@ import '../recurring/recurring_rules_page.dart';
 import '../../services/backup_service.dart';
 import '../../services/launcher_icon_service.dart';
 import '../../services/notification_service.dart';
+import '../../services/quick_entry_bar.dart';
 import '../../services/snapshot_service.dart';
 import '../../services/update_service.dart';
 
@@ -223,6 +224,19 @@ class _SettingsPageState extends State<SettingsPage>
                         ),
                         onTap: _pickReminderTime,
                       ),
+                    ValueListenableBuilder<QuickEntryMode>(
+                      valueListenable: QuickEntryBar.instance.mode,
+                      builder: (context, mode, child) => ListTile(
+                        title: const Text('常驻快捷记账'),
+                        subtitle: Text(switch (mode) {
+                          QuickEntryMode.off => '已关闭 · 从通知栏快速记一笔',
+                          QuickEntryMode.shortcut => '仅显示记账入口',
+                          QuickEntryMode.amounts => '显示记账入口和当日公开收支',
+                        }),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickQuickEntry(mode),
+                      ),
+                    ),
                     ListTile(
                       title: const Text('通知与锁屏测试'),
                       subtitle: Text(_probeSubtitle()),
@@ -622,6 +636,62 @@ class _SettingsPageState extends State<SettingsPage>
       if (status.observedAt != null)
         '上次在通知栏检测到 ${_formatSnapshotTime(status.observedAt!)}',
     ].join('；');
+  }
+
+  Future<void> _pickQuickEntry(QuickEntryMode current) async {
+    final selected = await showModalBottomSheet<QuickEntryMode>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  '常驻快捷记账',
+                  style: Theme.of(sheet).textTheme.titleLarge,
+                ),
+                subtitle: const Text('点击通知即可记账。清除通知或重启手机后，打开一笔可恢复。'),
+              ),
+              for (final item in const [
+                (QuickEntryMode.shortcut, '仅显示记账入口', '不在通知中显示金额'),
+                (
+                  QuickEntryMode.amounts,
+                  '显示入口和当日收支',
+                  '解锁后可见，仅汇总所有人可见的收支，不含转账和余额调整',
+                ),
+                (QuickEntryMode.off, '关闭', '保留每日提醒与周期账目通知'),
+              ])
+                ListTile(
+                  title: Text(item.$2),
+                  subtitle: Text(item.$3),
+                  trailing: item.$1 == current
+                      ? Icon(
+                          Icons.check,
+                          color: Theme.of(sheet).colorScheme.primary,
+                        )
+                      : null,
+                  onTap: () => Navigator.pop(sheet, item.$1),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final ok = await QuickEntryBar.instance.select(selected);
+    if (!mounted) return;
+    final message = !ok
+        ? '设置未完成，请检查系统通知和「快捷记账」渠道'
+        : switch (selected) {
+            QuickEntryMode.off => '已关闭常驻快捷记账',
+            QuickEntryMode.shortcut => '已开启，通知中不显示金额',
+            QuickEntryMode.amounts => '已开启，通知中会显示当日公开收支',
+          };
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   String _probeSubtitle() {

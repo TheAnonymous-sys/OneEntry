@@ -122,6 +122,13 @@ void main() {
     expect(find.text('通知权限'), findsNothing);
     expect(find.text('麦克风权限'), findsNothing);
     expect(find.text('测试通知'), findsNothing);
+    expect(find.text('常驻快捷记账'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('桌面图标'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('色觉模式'), findsOneWidget);
     expect(find.text('桌面图标'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -129,6 +136,8 @@ void main() {
       280,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('主题色'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('主题色'));
     await tester.pumpAndSettle();
 
@@ -151,6 +160,8 @@ void main() {
     expect(controller.themeColor, 'green');
     expect(syncCalls, 0);
 
+    await tester.ensureVisible(find.text('主题色'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('主题色'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('薰衣紫'));
@@ -233,6 +244,9 @@ void main() {
       280,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('桌面图标'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('桌面图标'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('跟随界面主题'));
