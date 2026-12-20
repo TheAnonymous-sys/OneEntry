@@ -705,9 +705,9 @@ class _SettingsPageState extends State<SettingsPage>
       if (mounted) await _refreshReminderStatus();
     } on Object {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('无法切换系统闹钟模式，请检查权限')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法切换系统闹钟模式，请检查权限')));
     }
   }
 
