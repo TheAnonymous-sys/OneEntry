@@ -76,13 +76,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.enabled, isTrue);
-    expect(scheduled, hasLength(7), reason: log.join(', '));
+    expect(scheduled, hasLength(1), reason: log.join(', '));
     for (final args in scheduled.values) {
+      expect(args['matchDateTimeComponents'], DateTimeComponents.time.index);
       expect(
         args['platformSpecifics']['scheduleMode'],
         'inexactAllowWhileIdle',
       );
     }
+    expect(find.textContaining('每天重复 · 普通闹钟'), findsOneWidget);
     expect(find.text('通知与锁屏测试'), findsOneWidget);
     expect(controller.dailyReminderEnabled, isTrue);
     expect(find.text('提升提醒准时性（可选）'), findsOneWidget);
