@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'reminder_trace.dart';
+
 import '../../data/ledger_controller.dart';
 import '../../data/ledger_repository.dart';
 import '../../theme/app_theme.dart';
@@ -243,6 +245,13 @@ class _SettingsPageState extends State<SettingsPage>
                       trailing: const Icon(Icons.chevron_right),
                       onTap: _diagnose,
                     ),
+                    if (const bool.fromEnvironment('ONEENTRY_TRACE'))
+                      ListTile(
+                        title: const Text('提醒日志'),
+                        subtitle: const Text('查看闹钟回调、通知提交和应用打开时间'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _openTrace,
+                      ),
                     SwitchListTile(
                       title: const Text('系统闹钟模式（实验）'),
                       subtitle: const Text('仅用于每日提醒和新测试。可能显示为手机的下一次闹钟，并增加耗电。'),
@@ -741,6 +750,13 @@ class _SettingsPageState extends State<SettingsPage>
     return status.probePending
         ? '$scheduled，已过计划时间，插件仍保留任务'
         : '$scheduled，未检测到通知，可能已被清除';
+  }
+
+  void _openTrace() {
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const ReminderTracePage(),
+    );
+    Navigator.of(context).push(route);
   }
 
   Future<void> _diagnose() async {
