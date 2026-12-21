@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'diagnostics_page.dart';
 import 'reminder_trace.dart';
 
 import '../../data/ledger_controller.dart';
@@ -10,6 +11,7 @@ import '../categories/categories_page.dart';
 import '../entry/wallet_review_page.dart';
 import '../recurring/recurring_rules_page.dart';
 import '../../services/backup_service.dart';
+import '../../services/diagnostic_log.dart';
 import '../../services/launcher_icon_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/quick_entry_bar.dart';
@@ -423,6 +425,20 @@ class _SettingsPageState extends State<SettingsPage>
                             : '版本 ${_appVersion!.label}',
                       ),
                     ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: DiagnosticLog.active,
+                      builder: (context, active, _) => ListTile(
+                        leading: const Icon(Icons.bug_report_outlined),
+                        title: const Text('诊断日志'),
+                        subtitle: Text(active ? '正在记录 · 查看或清除' : '已关闭 · 仅在本机临时记录'),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => DiagnosticsPage(buildNumber: _appVersion?.build),
+                          ),
+                        ),
+                      ),
+                    ),
                     ListTile(
                       leading: const Icon(Icons.forum_outlined),
                       title: const Text('一笔反馈交流群'),
@@ -494,7 +510,7 @@ class _SettingsPageState extends State<SettingsPage>
     final AppVersionInfo? current =
         _appVersion ?? await AppInfoService.currentVersion();
     try {
-      final GitHubReleaseInfo latest = await UpdateService.fetchLatest();
+      final GitHubReleaseInfo latest = await DiagnosticLog.run(DiagnosticEvent.update, () => UpdateService.fetchLatest());
       if (!mounted) return;
       final bool? newer = current == null
           ? null
@@ -833,7 +849,7 @@ class _SettingsPageState extends State<SettingsPage>
         if (mounted) _showNotificationSettingsMessage();
         return;
       }
-      await NotificationService.test(delayed: choice == 'delay');
+      await DiagnosticLog.run(DiagnosticEvent.test, () => NotificationService.test(delayed: choice == 'delay'));
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
@@ -852,7 +868,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   Future<void> _refreshSnapshots() async {
     try {
-      final List<LedgerSnapshotInfo> snapshots = await SnapshotService.list();
+      final List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(DiagnosticEvent.snapshotList, () => SnapshotService.list());
       if (mounted) setState(() => _snapshots = snapshots);
     } on Object {
       if (mounted) setState(() => _snapshots = <LedgerSnapshotInfo>[]);
@@ -1358,7 +1374,7 @@ class _SettingsPageState extends State<SettingsPage>
   );
 
   Future<void> _showSnapshots() async {
-    List<LedgerSnapshotInfo> snapshots = await SnapshotService.list();
+    List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(DiagnosticEvent.snapshotList, () => SnapshotService.list());
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -1367,13 +1383,13 @@ class _SettingsPageState extends State<SettingsPage>
       builder: (BuildContext sheetContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter update) {
           Future<void> reload() async {
-            snapshots = await SnapshotService.list();
+            snapshots = await DiagnosticLog.run(DiagnosticEvent.snapshotList, () => SnapshotService.list());
             if (sheetContext.mounted) update(() {});
             if (mounted) setState(() => _snapshots = snapshots);
           }
 
           Future<void> createSnapshot() async {
-            await SnapshotService.create(widget.controller);
+            await DiagnosticLog.run(DiagnosticEvent.snapshot, () => SnapshotService.create(widget.controller));
             await reload();
             if (sheetContext.mounted) {
               ScaffoldMessenger.of(
@@ -1403,7 +1419,7 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             );
             if (confirmed != true) return;
-            await SnapshotService.restore(widget.controller, snapshot);
+            await DiagnosticLog.run(DiagnosticEvent.snapshotRestore, () => SnapshotService.restore(widget.controller, snapshot));
             await NotificationService.scheduleRecurringCheck();
             await reload();
             if (sheetContext.mounted) Navigator.pop(sheetContext);
@@ -1437,7 +1453,7 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             );
             if (confirmed != true) return;
-            await SnapshotService.delete(snapshot);
+            await DiagnosticLog.run(DiagnosticEvent.snapshotDelete, () => SnapshotService.delete(snapshot));
             await reload();
           }
 
@@ -1551,7 +1567,7 @@ class _SettingsPageState extends State<SettingsPage>
       ),
     );
     if (format == null) return;
-    final bool saved = await BackupService.export(widget.controller, format);
+    final bool saved = await DiagnosticLog.run(DiagnosticEvent.backup, () => BackupService.export(widget.controller, format));
     if (mounted && saved) {
       ScaffoldMessenger.of(
         context,
@@ -1630,7 +1646,7 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (confirmed != true) return;
     try {
-      final String? message = await BackupService.importBackup(
+      final String? message = await DiagnosticLog.run(DiagnosticEvent.restore, () => BackupService.importBackup(
         widget.controller,
         source: source,
         confirmRestore: (BackupSummary summary) async {
@@ -1665,7 +1681,7 @@ class _SettingsPageState extends State<SettingsPage>
           );
           return accepted == true;
         },
-      );
+      ));
       await NotificationService.scheduleRecurringCheck();
       if (mounted && message != null) {
         ScaffoldMessenger.of(
@@ -1723,7 +1739,7 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (second != true) return;
     try {
-      await SnapshotService.create(widget.controller, reason: 'before_clear');
+      await DiagnosticLog.run(DiagnosticEvent.snapshot, () => SnapshotService.create(widget.controller, reason: 'before_clear'));
       await _refreshSnapshots();
     } on Object catch (error) {
       if (mounted) {

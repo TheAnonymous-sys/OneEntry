@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/ledger_models.dart';
+import '../services/diagnostic_log.dart';
 import '../services/tonglv_importer.dart';
 import 'ledger_repository.dart';
 
@@ -26,7 +27,7 @@ class LedgerController extends ChangeNotifier {
             .toList();
 
   Future<void> moveIncomeToCommon(WalletReview review) async {
-    await _repository.moveIncomeToCommon(review);
+    await DiagnosticLog.run(DiagnosticEvent.moveIncomeToCommon, () => _repository.moveIncomeToCommon(review));
     await initialize();
   }
 
@@ -67,9 +68,9 @@ class LedgerController extends ChangeNotifier {
         .toSet()
         .toList();
     _invalidateBudgetCache();
-    final LedgerSnapshot snapshot = await _repository.load(
+    final LedgerSnapshot snapshot = await DiagnosticLog.run(DiagnosticEvent.load, () => _repository.load(
       budgetMonth: budgetMonth,
-    );
+    ));
     accounts
       ..clear()
       ..addAll(snapshot.accounts);
@@ -109,9 +110,9 @@ class LedgerController extends ChangeNotifier {
     _budgetMonths[_budgetKey(snapshot.budgetData.month)] = snapshot.budgetData;
     for (final DateTime month in monthsToRefresh) {
       if (_budgetKey(month) == _budgetKey(snapshot.budgetData.month)) continue;
-      final BudgetMonthData refreshed = await _repository.loadBudgetMonth(
+      final BudgetMonthData refreshed = await DiagnosticLog.run(DiagnosticEvent.loadBudgetMonth, () => _repository.loadBudgetMonth(
         month,
-      );
+      ));
       _budgetMonths[_budgetKey(month)] = refreshed;
     }
     dailyReminderEnabled = snapshot.dailyReminderEnabled;
@@ -142,18 +143,18 @@ class LedgerController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<Map<String, Object?>> exportBackup() => _repository.exportBackup();
+  Future<Map<String, Object?>> exportBackup() => DiagnosticLog.run(DiagnosticEvent.exportBackup, () => _repository.exportBackup());
 
   Future<String> databasePath() => _repository.databasePath();
 
   Future<DataHealthReport> runDataHealthCheck() async {
-    final DataHealthReport report = await _repository.runDataHealthCheck();
+    final DataHealthReport report = await DiagnosticLog.run(DiagnosticEvent.runDataHealthCheck, () => _repository.runDataHealthCheck());
     await initialize();
     return report;
   }
 
   Future<List<DataRepairRecord>> dataRepairRecords() =>
-      _repository.dataRepairRecords();
+      DiagnosticLog.run(DiagnosticEvent.dataRepairRecords, () => _repository.dataRepairRecords());
 
   BackupSummary inspectBackup(Map<String, Object?> backup) =>
       _repository.inspectBackup(backup);
@@ -162,10 +163,10 @@ class LedgerController extends ChangeNotifier {
     Map<String, Object?> backup, {
     bool allowEmptyOverwrite = false,
   }) async {
-    await _repository.replaceFromBackup(
+    await DiagnosticLog.run(DiagnosticEvent.replaceFromBackup, () => _repository.replaceFromBackup(
       backup,
       allowEmptyOverwrite: allowEmptyOverwrite,
-    );
+    ));
     await initialize();
   }
 
@@ -174,11 +175,11 @@ class LedgerController extends ChangeNotifier {
     String sourceApp = 'tonglv',
     String sourceLabel = '同旅迁移备份',
   }) async {
-    final result = await _repository.importTonglv(
+    final result = await DiagnosticLog.run(DiagnosticEvent.importTonglv, () => _repository.importTonglv(
       bundle,
       sourceApp: sourceApp,
       sourceLabel: sourceLabel,
-    );
+    ));
     await initialize();
     return result;
   }
@@ -221,57 +222,57 @@ class LedgerController extends ChangeNotifier {
       .fold(0, (double sum, LedgerEntry entry) => sum + entry.amount);
 
   Future<void> addEntry(LedgerEntry draft) async {
-    await _repository.addEntry(draft);
+    await DiagnosticLog.run(DiagnosticEvent.addEntry, () => _repository.addEntry(draft));
     await initialize();
   }
 
   Future<void> updateEntry(LedgerEntry previous, LedgerEntry next) async {
-    await _repository.updateEntry(previous, next);
+    await DiagnosticLog.run(DiagnosticEvent.updateEntry, () => _repository.updateEntry(previous, next));
     await initialize();
   }
 
   Future<void> deleteEntry(LedgerEntry entry) async {
-    await _repository.deleteEntry(entry);
+    await DiagnosticLog.run(DiagnosticEvent.deleteEntry, () => _repository.deleteEntry(entry));
     await initialize();
   }
 
   Future<void> setAccountArchived(int id, bool archived) async {
-    await _repository.setAccountArchived(id, archived);
+    await DiagnosticLog.run(DiagnosticEvent.setAccountArchived, () => _repository.setAccountArchived(id, archived));
     await initialize();
   }
 
   Future<void> reorderAccounts(List<int> ids) async {
-    await _repository.reorderAccounts(ids);
+    await DiagnosticLog.run(DiagnosticEvent.reorderAccounts, () => _repository.reorderAccounts(ids));
     await initialize();
   }
 
   Future<void> deleteAccount(int id) async {
-    await _repository.deleteAccount(id);
+    await DiagnosticLog.run(DiagnosticEvent.deleteAccount, () => _repository.deleteAccount(id));
     await initialize();
   }
 
   Future<void> setMemberArchived(int id, bool archived) async {
-    await _repository.setMemberArchived(id, archived);
+    await DiagnosticLog.run(DiagnosticEvent.setMemberArchived, () => _repository.setMemberArchived(id, archived));
     await initialize();
   }
 
   Future<void> reorderMembers(List<int> ids) async {
-    await _repository.reorderMembers(ids);
+    await DiagnosticLog.run(DiagnosticEvent.reorderMembers, () => _repository.reorderMembers(ids));
     await initialize();
   }
 
   Future<void> deleteMember(int id) async {
-    await _repository.deleteMember(id);
+    await DiagnosticLog.run(DiagnosticEvent.deleteMember, () => _repository.deleteMember(id));
     await initialize();
   }
 
   Future<void> setMonthlyBudget(DateTime month, double amount) async {
-    await _repository.setMonthlyBudget(month, amount);
+    await DiagnosticLog.run(DiagnosticEvent.setMonthlyBudget, () => _repository.setMonthlyBudget(month, amount));
     await loadBudgetMonth(month, force: true);
   }
 
   Future<void> setRecurringMonthlyBudget(DateTime month, double amount) async {
-    await _repository.setRecurringMonthlyBudget(month, amount);
+    await DiagnosticLog.run(DiagnosticEvent.setRecurringMonthlyBudget, () => _repository.setRecurringMonthlyBudget(month, amount));
     _budgetMonths.removeWhere(
       (String key, BudgetMonthData value) =>
           !value.month.isBefore(DateTime(month.year, month.month)),
@@ -284,7 +285,7 @@ class LedgerController extends ChangeNotifier {
     int memberId,
     double amount,
   ) async {
-    await _repository.setMemberBudget(month, memberId, amount);
+    await DiagnosticLog.run(DiagnosticEvent.setMemberBudget, () => _repository.setMemberBudget(month, memberId, amount));
     await loadBudgetMonth(month, force: true);
   }
 
@@ -298,12 +299,12 @@ class LedgerController extends ChangeNotifier {
     required double amount,
     String note = '',
   }) async {
-    await _repository.settleMemberDebt(
+    await DiagnosticLog.run(DiagnosticEvent.settleMemberDebt, () => _repository.settleMemberDebt(
       creditorMemberId: creditorMemberId,
       debtorMemberId: debtorMemberId,
       amount: amount,
       note: note,
-    );
+    ));
     await initialize();
   }
 
@@ -311,26 +312,26 @@ class LedgerController extends ChangeNotifier {
     required double commonFund,
     required Map<int, double> memberBalances,
   }) async {
-    await _repository.setWalletBalances(
+    await DiagnosticLog.run(DiagnosticEvent.setWalletBalances, () => _repository.setWalletBalances(
       commonFund: commonFund,
       memberBalances: memberBalances,
-    );
+    ));
     await initialize();
   }
 
   Future<List<EntryHistory>> entryHistory(LedgerEntry entry) =>
-      _repository.entryHistory(entry.id);
+      DiagnosticLog.run(DiagnosticEvent.entryHistory, () => _repository.entryHistory(entry.id));
 
   Future<void> setDailyReminder({
     required bool enabled,
     required int hour,
     required int minute,
   }) async {
-    await _repository.setDailyReminder(
+    await DiagnosticLog.run(DiagnosticEvent.setDailyReminder, () => _repository.setDailyReminder(
       enabled: enabled,
       hour: hour,
       minute: minute,
-    );
+    ));
     dailyReminderEnabled = enabled;
     dailyReminderHour = hour.clamp(0, 23).toInt();
     dailyReminderMinute = minute.clamp(0, 59).toInt();
@@ -353,9 +354,9 @@ class LedgerController extends ChangeNotifier {
     if (!force && cached != null) return cached;
     final int generation = (_budgetLoadGenerations[key] ?? 0) + 1;
     _budgetLoadGenerations[key] = generation;
-    final BudgetMonthData loaded = await _repository.loadBudgetMonth(
+    final BudgetMonthData loaded = await DiagnosticLog.run(DiagnosticEvent.loadBudgetMonth, () => _repository.loadBudgetMonth(
       normalized,
-    );
+    ));
     if (_budgetLoadGenerations[key] == generation) {
       _budgetMonths[key] = loaded;
       if (isBudgetMonth(normalized)) _applyLegacyBudget(loaded);
@@ -398,7 +399,7 @@ class LedgerController extends ChangeNotifier {
         existing +
         _minor(amount);
     if (nextTotal > _minor(data.total ?? 0)) return false;
-    await _repository.setCategoryBudget(month, category, amount);
+    await DiagnosticLog.run(DiagnosticEvent.setCategoryBudget, () => _repository.setCategoryBudget(month, category, amount));
     await loadBudgetMonth(month, force: true);
     return true;
   }
@@ -422,13 +423,13 @@ class LedgerController extends ChangeNotifier {
     AccountKind kind = AccountKind.asset,
     double creditLimit = 0,
   }) async {
-    await _repository.addAccount(
+    await DiagnosticLog.run(DiagnosticEvent.addAccount, () => _repository.addAccount(
       name: name,
       openingBalance: openingBalance,
       icon: icon,
       kind: kind,
       creditLimit: creditLimit,
-    );
+    ));
     await initialize();
   }
 
@@ -440,14 +441,14 @@ class LedgerController extends ChangeNotifier {
     required AccountKind kind,
     double creditLimit = 0,
   }) async {
-    await _repository.updateAccount(
+    await DiagnosticLog.run(DiagnosticEvent.updateAccount, () => _repository.updateAccount(
       id,
       name: name,
       balance: balance,
       icon: icon,
       kind: kind,
       creditLimit: creditLimit,
-    );
+    ));
     await initialize();
   }
 
@@ -457,17 +458,17 @@ class LedgerController extends ChangeNotifier {
     String icon, {
     int? memberId,
   }) async {
-    await _repository.addCategory(
+    await DiagnosticLog.run(DiagnosticEvent.addCategory, () => _repository.addCategory(
       name: name,
       type: type,
       icon: icon,
       memberId: memberId,
-    );
+    ));
     await initialize();
   }
 
   Future<void> archiveCategory(String name) async {
-    await _repository.archiveCategory(name);
+    await DiagnosticLog.run(DiagnosticEvent.archiveCategory, () => _repository.archiveCategory(name));
     await initialize();
   }
 
@@ -477,22 +478,22 @@ class LedgerController extends ChangeNotifier {
     String icon, {
     int? memberId,
   }) async {
-    await _repository.updateCategory(
+    await DiagnosticLog.run(DiagnosticEvent.updateCategory, () => _repository.updateCategory(
       originalName: originalName,
       name: name,
       icon: icon,
       memberId: memberId,
-    );
+    ));
     await initialize();
   }
 
   Future<void> reorderCategories(List<String> names) async {
-    await _repository.reorderCategories(names);
+    await DiagnosticLog.run(DiagnosticEvent.reorderCategories, () => _repository.reorderCategories(names));
     await initialize();
   }
 
   Future<void> archiveCategories(List<String> names) async {
-    await _repository.archiveCategories(names);
+    await DiagnosticLog.run(DiagnosticEvent.archiveCategories, () => _repository.archiveCategories(names));
     await initialize();
   }
 
@@ -500,7 +501,7 @@ class LedgerController extends ChangeNotifier {
     List<String> sourceNames,
     String targetName,
   ) async {
-    await _repository.mergeCategories(sourceNames, targetName);
+    await DiagnosticLog.run(DiagnosticEvent.mergeCategories, () => _repository.mergeCategories(sourceNames, targetName));
     await initialize();
   }
 
@@ -517,7 +518,7 @@ class LedgerController extends ChangeNotifier {
     required bool changeNote,
     String note = '',
   }) async {
-    await _repository.batchUpdateEntries(
+    await DiagnosticLog.run(DiagnosticEvent.batchUpdateEntries, () => _repository.batchUpdateEntries(
       selected,
       changeCategory: changeCategory,
       category: category,
@@ -529,22 +530,22 @@ class LedgerController extends ChangeNotifier {
       recorderIds: recorderIds,
       changeNote: changeNote,
       note: note,
-    );
+    ));
     await initialize();
   }
 
   Future<void> deleteEntries(List<LedgerEntry> selected) async {
-    await _repository.deleteEntries(selected);
+    await DiagnosticLog.run(DiagnosticEvent.deleteEntries, () => _repository.deleteEntries(selected));
     await initialize();
   }
 
   Future<void> addMember(String name, int colorValue) async {
-    await _repository.addMember(name: name, colorValue: colorValue);
+    await DiagnosticLog.run(DiagnosticEvent.addMember, () => _repository.addMember(name: name, colorValue: colorValue));
     await initialize();
   }
 
   Future<void> updateMember(int id, String name, int colorValue) async {
-    await _repository.updateMember(id, name: name, colorValue: colorValue);
+    await DiagnosticLog.run(DiagnosticEvent.updateMember, () => _repository.updateMember(id, name: name, colorValue: colorValue));
     await initialize();
   }
 
@@ -554,47 +555,47 @@ class LedgerController extends ChangeNotifier {
     required String frequency,
     required DateTime start,
   }) async {
-    await _repository.addAllowance(
+    await DiagnosticLog.run(DiagnosticEvent.addAllowance, () => _repository.addAllowance(
       memberId: memberId,
       cents: cents,
       frequency: frequency,
       start: start,
-    );
+    ));
     await initialize();
   }
 
   Future<void> toggleAllowance(WalletAllowance rule) async {
-    await _repository.toggleAllowance(rule);
+    await DiagnosticLog.run(DiagnosticEvent.toggleAllowance, () => _repository.toggleAllowance(rule));
     await initialize();
   }
 
   Future<void> deleteAllowance(WalletAllowance rule) async {
-    await _repository.deleteAllowance(rule);
+    await DiagnosticLog.run(DiagnosticEvent.deleteAllowance, () => _repository.deleteAllowance(rule));
     await initialize();
   }
 
   Future<void> confirmAllowance(WalletAllowance rule) async {
-    await _repository.confirmAllowance(rule);
+    await DiagnosticLog.run(DiagnosticEvent.confirmAllowance, () => _repository.confirmAllowance(rule));
     await initialize();
   }
 
   Future<void> saveRecurringRule(RecurringRule rule) async {
-    await _repository.saveRecurringRule(rule);
+    await DiagnosticLog.run(DiagnosticEvent.saveRecurringRule, () => _repository.saveRecurringRule(rule));
     await initialize();
   }
 
   Future<void> deleteRecurringRule(int id) async {
-    await _repository.deleteRecurringRule(id);
+    await DiagnosticLog.run(DiagnosticEvent.deleteRecurringRule, () => _repository.deleteRecurringRule(id));
     await initialize();
   }
 
   Future<void> clearAllData() async {
-    await _repository.clearAllData();
+    await DiagnosticLog.run(DiagnosticEvent.clearAllData, () => _repository.clearAllData());
     await initialize();
   }
 
   Future<void> setPreference(String key, String value) async {
-    await _repository.setPreference(key, value);
+    await DiagnosticLog.run(DiagnosticEvent.setPreference, () => _repository.setPreference(key, value));
     switch (key) {
       case 'legacy_wallet_through':
         legacyWalletThrough = int.tryParse(value) ?? 0;

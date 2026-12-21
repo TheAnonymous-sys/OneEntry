@@ -80,8 +80,8 @@ jobs:
       - name: Check Dart formatting
         shell: bash
         run: |
-          dart format lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart
-          git diff --exit-code -- lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart
+          dart format lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart test/diagnostic_log_test.dart
+          git diff --exit-code -- lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart test/diagnostic_log_test.dart
 
       - name: Analyze source
         shell: bash
@@ -113,22 +113,18 @@ jobs:
             echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
           fi
 
-      - name: Build a separate release-mode reminder diagnostics APK
+      - name: Build a separate release-mode diagnostics APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         run: |
           echo "BUILD_MODE=release" >> "$GITHUB_ENV"
-          echo "TRACE_BUILD=true" >> "$GITHUB_ENV"
-          python3 tool/reminder_trace/prepare.py
-          flutter pub get --offline
-          grep -Fq '.trial_plugins/flutter_local_notifications' .flutter-plugins-dependencies
-          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.trace"\n            versionNameSuffix = "-trace-test"' android/app/build.gradle.kts
-          sed -i 's/android:label="一笔"/android:label="一笔日志测试"/' android/app/src/main/AndroidManifest.xml
-          grep -Fq 'applicationIdSuffix = ".test.trace"' android/app/build.gradle.kts
-          grep -Fq 'android:label="一笔日志测试"' android/app/src/main/AndroidManifest.xml
+          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.diagnostics"\n            versionNameSuffix = "-diagnostics-test"' android/app/build.gradle.kts
+          sed -i 's/android:label="一笔"/android:label="一笔诊断测试"/' android/app/src/main/AndroidManifest.xml
+          grep -Fq 'applicationIdSuffix = ".test.diagnostics"' android/app/build.gradle.kts
+          grep -Fq 'android:label="一笔诊断测试"' android/app/src/main/AndroidManifest.xml
 
       - name: Build smaller APKs by CPU architecture
         shell: bash
-        run: flutter build apk --${BUILD_MODE} --dart-define=ONEENTRY_TRACE=${TRACE_BUILD:-false} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
+        run: flutter build apk --${BUILD_MODE} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
 
       - name: Rename APKs with version
         shell: bash
@@ -142,7 +138,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         uses: actions/upload-artifact@v4
         with:
-          name: OneEntry-trace-release-arm64
+          name: OneEntry-diagnostics-release-arm64
           path: build/app/outputs/flutter-apk/OneEntry-v*-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 7

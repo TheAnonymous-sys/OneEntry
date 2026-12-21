@@ -13,6 +13,7 @@ import 'features/recurring/recurring_rules_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/statistics/statistics_page.dart';
 import 'models/ledger_models.dart';
+import 'services/diagnostic_log.dart';
 import 'services/notification_service.dart';
 import 'services/quick_entry_bar.dart';
 import 'theme/app_theme.dart';
@@ -52,7 +53,11 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      DiagnosticLog.record(DiagnosticEvent.pause);
+    }
     if (state == AppLifecycleState.resumed) {
+      DiagnosticLog.record(DiagnosticEvent.resume);
       unawaited(QuickEntryBar.instance.refresh());
       unawaited(NotificationService.scheduleRecurringCheck());
     }

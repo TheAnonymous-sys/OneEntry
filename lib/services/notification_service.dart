@@ -9,6 +9,7 @@ import 'package:timezone/data/latest_all.dart' as data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../data/ledger_controller.dart';
+import 'diagnostic_log.dart';
 import 'reminder_plan.dart';
 
 class NotificationLaunchAction {
@@ -261,7 +262,10 @@ class NotificationService {
         await _updateZone();
         final controller = _controller;
         if (controller == null) return;
-        await _sync(controller, refresh);
+        await DiagnosticLog.run(
+          DiagnosticEvent.sync,
+          () => _sync(controller, refresh),
+        );
         _refreshDaily = false;
         _problem = null;
       } on Object catch (e) {
@@ -431,12 +435,16 @@ class NotificationService {
             ? AndroidScheduleMode.alarmClock
             : AndroidScheduleMode.exactAllowWhileIdle;
         await send(mode);
+        DiagnosticLog.record(
+          useClock ? DiagnosticEvent.alarm : DiagnosticEvent.exact,
+        );
         return mode;
       } on PlatformException catch (e) {
         if (e.code != 'exact_alarms_not_permitted') rethrow;
       }
     }
     await send(AndroidScheduleMode.inexactAllowWhileIdle);
+    DiagnosticLog.record(DiagnosticEvent.inexact);
     return AndroidScheduleMode.inexactAllowWhileIdle;
   }
 
