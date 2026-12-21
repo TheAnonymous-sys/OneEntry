@@ -76,7 +76,9 @@ class _PreviewState extends State<_Preview> {
       message = '无法复制，请检查剪贴板设置';
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override

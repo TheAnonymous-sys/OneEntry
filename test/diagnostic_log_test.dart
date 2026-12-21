@@ -27,7 +27,11 @@ void main() {
       () async => secret,
     );
     expect(result, secret);
-    final error = PlatformException(code: secret, message: secret, details: secret);
+    final error = PlatformException(
+      code: secret,
+      message: secret,
+      details: secret,
+    );
     await expectLater(
       DiagnosticLog.run<void>(DiagnosticEvent.backup, () async => throw error),
       throwsA(same(error)),
@@ -41,21 +45,27 @@ void main() {
     expect(errors, isNot(contains(secret)));
   });
 
-  test('bound the buffer and discard late results from other sessions', () async {
-    DiagnosticLog.start();
-    final pending = Completer<int>();
-    final task = DiagnosticLog.run(DiagnosticEvent.addEntry, () => pending.future);
-    DiagnosticLog.clear();
-    DiagnosticLog.start();
-    pending.complete(42);
-    expect(await task, 42);
-    expect(DiagnosticLog.preview(), isNot(contains('新增账单')));
-    for (var i = 0; i < 140; i++) {
-      DiagnosticLog.record(DiagnosticEvent.resume);
-    }
-    expect(DiagnosticLog.preview().split('\n'), hasLength(121));
-    expect(DiagnosticLog.preview(), isNot(contains('开启诊断')));
-  });
+  test(
+    'bound the buffer and discard late results from other sessions',
+    () async {
+      DiagnosticLog.start();
+      final pending = Completer<int>();
+      final task = DiagnosticLog.run(
+        DiagnosticEvent.addEntry,
+        () => pending.future,
+      );
+      DiagnosticLog.clear();
+      DiagnosticLog.start();
+      pending.complete(42);
+      expect(await task, 42);
+      expect(DiagnosticLog.preview(), isNot(contains('新增账单')));
+      for (var i = 0; i < 140; i++) {
+        DiagnosticLog.record(DiagnosticEvent.resume);
+      }
+      expect(DiagnosticLog.preview().split('\n'), hasLength(121));
+      expect(DiagnosticLog.preview(), isNot(contains('开启诊断')));
+    },
+  );
 
   testWidgets('copy only the visible snapshot and expire it', (tester) async {
     String? copied;
@@ -64,7 +74,9 @@ void main() {
       if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
       return null;
     });
-    addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
     await tester.pumpWidget(const MaterialApp(home: DiagnosticsPage()));
     await tester.tap(find.text('开启 30 分钟诊断'));
     await tester.pumpAndSettle();

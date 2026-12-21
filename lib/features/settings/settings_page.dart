@@ -430,11 +430,15 @@ class _SettingsPageState extends State<SettingsPage>
                       builder: (context, active, _) => ListTile(
                         leading: const Icon(Icons.bug_report_outlined),
                         title: const Text('诊断日志'),
-                        subtitle: Text(active ? '正在记录 · 查看或清除' : '已关闭 · 仅在本机临时记录'),
+                        subtitle: Text(
+                          active ? '正在记录 · 查看或清除' : '已关闭 · 仅在本机临时记录',
+                        ),
                         trailing: const Icon(Icons.chevron_right),
                         onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
-                            builder: (_) => DiagnosticsPage(buildNumber: _appVersion?.build),
+                            builder: (_) => DiagnosticsPage(
+                              buildNumber: _appVersion?.build,
+                            ),
                           ),
                         ),
                       ),
@@ -510,7 +514,10 @@ class _SettingsPageState extends State<SettingsPage>
     final AppVersionInfo? current =
         _appVersion ?? await AppInfoService.currentVersion();
     try {
-      final GitHubReleaseInfo latest = await DiagnosticLog.run(DiagnosticEvent.update, () => UpdateService.fetchLatest());
+      final GitHubReleaseInfo latest = await DiagnosticLog.run(
+        DiagnosticEvent.update,
+        () => UpdateService.fetchLatest(),
+      );
       if (!mounted) return;
       final bool? newer = current == null
           ? null
@@ -849,7 +856,10 @@ class _SettingsPageState extends State<SettingsPage>
         if (mounted) _showNotificationSettingsMessage();
         return;
       }
-      await DiagnosticLog.run(DiagnosticEvent.test, () => NotificationService.test(delayed: choice == 'delay'));
+      await DiagnosticLog.run(
+        DiagnosticEvent.test,
+        () => NotificationService.test(delayed: choice == 'delay'),
+      );
       if (!mounted) return;
       messenger.showSnackBar(
         SnackBar(
@@ -868,7 +878,10 @@ class _SettingsPageState extends State<SettingsPage>
 
   Future<void> _refreshSnapshots() async {
     try {
-      final List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(DiagnosticEvent.snapshotList, () => SnapshotService.list());
+      final List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(
+        DiagnosticEvent.snapshotList,
+        () => SnapshotService.list(),
+      );
       if (mounted) setState(() => _snapshots = snapshots);
     } on Object {
       if (mounted) setState(() => _snapshots = <LedgerSnapshotInfo>[]);
@@ -1374,7 +1387,10 @@ class _SettingsPageState extends State<SettingsPage>
   );
 
   Future<void> _showSnapshots() async {
-    List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(DiagnosticEvent.snapshotList, () => SnapshotService.list());
+    List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(
+      DiagnosticEvent.snapshotList,
+      () => SnapshotService.list(),
+    );
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -1383,13 +1399,19 @@ class _SettingsPageState extends State<SettingsPage>
       builder: (BuildContext sheetContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter update) {
           Future<void> reload() async {
-            snapshots = await DiagnosticLog.run(DiagnosticEvent.snapshotList, () => SnapshotService.list());
+            snapshots = await DiagnosticLog.run(
+              DiagnosticEvent.snapshotList,
+              () => SnapshotService.list(),
+            );
             if (sheetContext.mounted) update(() {});
             if (mounted) setState(() => _snapshots = snapshots);
           }
 
           Future<void> createSnapshot() async {
-            await DiagnosticLog.run(DiagnosticEvent.snapshot, () => SnapshotService.create(widget.controller));
+            await DiagnosticLog.run(
+              DiagnosticEvent.snapshot,
+              () => SnapshotService.create(widget.controller),
+            );
             await reload();
             if (sheetContext.mounted) {
               ScaffoldMessenger.of(
@@ -1419,7 +1441,10 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             );
             if (confirmed != true) return;
-            await DiagnosticLog.run(DiagnosticEvent.snapshotRestore, () => SnapshotService.restore(widget.controller, snapshot));
+            await DiagnosticLog.run(
+              DiagnosticEvent.snapshotRestore,
+              () => SnapshotService.restore(widget.controller, snapshot),
+            );
             await NotificationService.scheduleRecurringCheck();
             await reload();
             if (sheetContext.mounted) Navigator.pop(sheetContext);
@@ -1453,7 +1478,10 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             );
             if (confirmed != true) return;
-            await DiagnosticLog.run(DiagnosticEvent.snapshotDelete, () => SnapshotService.delete(snapshot));
+            await DiagnosticLog.run(
+              DiagnosticEvent.snapshotDelete,
+              () => SnapshotService.delete(snapshot),
+            );
             await reload();
           }
 
@@ -1567,7 +1595,10 @@ class _SettingsPageState extends State<SettingsPage>
       ),
     );
     if (format == null) return;
-    final bool saved = await DiagnosticLog.run(DiagnosticEvent.backup, () => BackupService.export(widget.controller, format));
+    final bool saved = await DiagnosticLog.run(
+      DiagnosticEvent.backup,
+      () => BackupService.export(widget.controller, format),
+    );
     if (mounted && saved) {
       ScaffoldMessenger.of(
         context,
@@ -1646,42 +1677,45 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (confirmed != true) return;
     try {
-      final String? message = await DiagnosticLog.run(DiagnosticEvent.restore, () => BackupService.importBackup(
-        widget.controller,
-        source: source,
-        confirmRestore: (BackupSummary summary) async {
-          if (!mounted) return false;
-          final String time = summary.exportedAt == null
-              ? '未知'
-              : _formatSnapshotTime(summary.exportedAt!.toLocal());
-          final bool? accepted = await showDialog<bool>(
-            context: context,
-            builder: (BuildContext context) => AlertDialog(
-              title: Text(summary.emptyLedger ? '确认用空账本覆盖？' : '确认恢复备份？'),
-              content: Text(
-                '备份时间：$time\n账户：${summary.accounts}\n成员：${summary.members}\n账目：${summary.entries}\n预算：${summary.budgets}'
-                '${summary.emptyLedger ? '\n\n此备份不含账目和预算，将覆盖当前账本。' : ''}',
+      final String? message = await DiagnosticLog.run(
+        DiagnosticEvent.restore,
+        () => BackupService.importBackup(
+          widget.controller,
+          source: source,
+          confirmRestore: (BackupSummary summary) async {
+            if (!mounted) return false;
+            final String time = summary.exportedAt == null
+                ? '未知'
+                : _formatSnapshotTime(summary.exportedAt!.toLocal());
+            final bool? accepted = await showDialog<bool>(
+              context: context,
+              builder: (BuildContext context) => AlertDialog(
+                title: Text(summary.emptyLedger ? '确认用空账本覆盖？' : '确认恢复备份？'),
+                content: Text(
+                  '备份时间：$time\n账户：${summary.accounts}\n成员：${summary.members}\n账目：${summary.entries}\n预算：${summary.budgets}'
+                  '${summary.emptyLedger ? '\n\n此备份不含账目和预算，将覆盖当前账本。' : ''}',
+                ),
+                actions: <Widget>[
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    style: summary.emptyLedger
+                        ? FilledButton.styleFrom(
+                            backgroundColor: AppTheme.expense,
+                          )
+                        : null,
+                    child: const Text('确认恢复'),
+                  ),
+                ],
               ),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  style: summary.emptyLedger
-                      ? FilledButton.styleFrom(
-                          backgroundColor: AppTheme.expense,
-                        )
-                      : null,
-                  child: const Text('确认恢复'),
-                ),
-              ],
-            ),
-          );
-          return accepted == true;
-        },
-      ));
+            );
+            return accepted == true;
+          },
+        ),
+      );
       await NotificationService.scheduleRecurringCheck();
       if (mounted && message != null) {
         ScaffoldMessenger.of(
@@ -1739,7 +1773,10 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (second != true) return;
     try {
-      await DiagnosticLog.run(DiagnosticEvent.snapshot, () => SnapshotService.create(widget.controller, reason: 'before_clear'));
+      await DiagnosticLog.run(
+        DiagnosticEvent.snapshot,
+        () => SnapshotService.create(widget.controller, reason: 'before_clear'),
+      );
       await _refreshSnapshots();
     } on Object catch (error) {
       if (mounted) {

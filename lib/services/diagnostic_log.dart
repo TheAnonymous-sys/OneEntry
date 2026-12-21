@@ -89,7 +89,9 @@ enum DiagnosticResult {
   final String label;
 
   bool get isError => switch (this) {
-    DiagnosticResult.observed || DiagnosticResult.started || DiagnosticResult.completed => false,
+    DiagnosticResult.observed ||
+    DiagnosticResult.started ||
+    DiagnosticResult.completed => false,
     _ => true,
   };
 
