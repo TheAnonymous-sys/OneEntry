@@ -1,6 +1,7 @@
 package com.dexterous.flutterlocalnotifications;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.Application;
 import android.app.KeyguardManager;
 import android.app.NotificationManager;
@@ -16,6 +17,7 @@ import java.util.Locale;
 // Included only in the diagnostic APK. Never store notification content or intents.
 final class OneEntryTrace implements Application.ActivityLifecycleCallbacks {
   private static final String FILE = "oneentry_alarm_trace";
+  private static final long WINDOW = 48L * 60 * 60 * 1000;
   private static final int LIMIT = 64;
   private static boolean installed;
   private static boolean foreground;
@@ -30,6 +32,7 @@ final class OneEntryTrace implements Application.ActivityLifecycleCallbacks {
     activity.getApplication().registerActivityLifecycleCallbacks(new OneEntryTrace(activity));
     installed = true;
     write(activity, "应用界面启动");
+    processState(activity);
   }
 
   public void onActivityResumed(Activity a) {
@@ -67,8 +70,71 @@ final class OneEntryTrace implements Application.ActivityLifecycleCallbacks {
     }
   }
 
+  static synchronized boolean enabled(Context c) {
+    try {
+      SharedPreferences store = prefs(c);
+      long until = store.getLong("until", 0L);
+      long remaining = until - System.currentTimeMillis();
+      if (remaining > 0 && remaining <= WINDOW) return true;
+      if (store.contains("until") || store.contains("lines")) store.edit().clear().apply();
+    } catch (RuntimeException ignored) {}
+    return false;
+  }
+
+  static synchronized void start(Context c) {
+    if (enabled(c)) return;
+    prefs(c).edit().clear().putLong("until", System.currentTimeMillis() + WINDOW).apply();
+    write(c, "已开启 48 小时记录");
+    boot(c);
+  }
+
+  // Compare across process deaths without disclosing a device's boot count.
+  private static void boot(Context c) {
+    if (android.os.Build.VERSION.SDK_INT < 24 || !enabled(c)) return;
+    try {
+      int current = android.provider.Settings.Global.getInt(
+          c.getContentResolver(), android.provider.Settings.Global.BOOT_COUNT, -1);
+      if (current < 0) return;
+      int prior = prefs(c).getInt("boot", -1);
+      if (prior >= 0) write(c, prior == current ? "系统启动次数未变" : "期间设备有重启");
+      prefs(c).edit().putInt("boot", current).apply();
+    } catch (RuntimeException ignored) {}
+  }
+
+  private static void processState(Context c) {
+    if (!enabled(c)) return;
+    boot(c);
+    try {
+      ActivityManager manager = c.getSystemService(ActivityManager.class);
+      if (android.os.Build.VERSION.SDK_INT >= 28) {
+        write(c, "系统后台限制标记 · " + (manager.isBackgroundRestricted() ? "是" : "否"));
+      }
+      if (android.os.Build.VERSION.SDK_INT >= 35) {
+        for (android.app.ApplicationStartInfo info : manager.getHistoricalProcessStartReasons(6)) {
+          if (info.getPid() == android.os.Process.myPid()) {
+            write(c, "停止后首次进程启动 · " + (info.wasForceStopped() ? "是" : "否"));
+            return;
+          }
+        }
+      }
+      write(c, "停止后首次进程启动 · 未知");
+    } catch (RuntimeException ignored) {
+      write(c, "停止后首次进程启动 · 未知");
+    }
+  }
+
+  static void restored(Context c, String action) {
+    if (!enabled(c)) return;
+    String cause = android.content.Intent.ACTION_BOOT_COMPLETED.equals(action)
+        ? "BOOT_COMPLETED" : android.content.Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+        ? "应用更新" : "快速启动";
+    write(c, "恢复广播 · " + cause);
+    processState(c);
+  }
+
   private static synchronized void write(Context c, String message) {
     try {
+      if (!enabled(c)) return;
       SharedPreferences store = prefs(c);
       String line = time(System.currentTimeMillis()) + "  " + message;
       String old = store.getString("lines", "");
@@ -90,7 +156,7 @@ final class OneEntryTrace implements Application.ActivityLifecycleCallbacks {
     write(c, kind(id) + " · " + event);
   }
 
-  static void scheduled(Context c, Integer id, long due, Object mode) {
+  static void scheduled(Context c, Integer id, long due, Object mode, boolean restoring) {
     if (id == null || kind(id) == null) return;
     String label = String.valueOf(mode);
     switch (label) {
@@ -98,10 +164,12 @@ final class OneEntryTrace implements Application.ActivityLifecycleCallbacks {
       case "exactAllowWhileIdle": label = "精确"; break;
       case "alarmClock": label = "系统"; break;
     }
-    note(c, id, label + "闹钟已安排 → " + time(due));
+    String source = restoring ? "恢复重排 · " : "";
+    if (restoring && due < System.currentTimeMillis()) source += "计划已过期 · ";
+    note(c, id, source + label + "闹钟已安排 → " + time(due));
   }
 
-  static void receive(Context c, int id) {
+  static void receive(Context c, int id, long due) {
     if (kind(id) == null) return;
     String state = foreground ? "前台" : "未在前台";
     try {
@@ -111,10 +179,13 @@ final class OneEntryTrace implements Application.ActivityLifecycleCallbacks {
       if (keyguard.isKeyguardLocked()) state += " · 锁屏";
       if (android.os.Build.VERSION.SDK_INT >= 23 && power.isDeviceIdleMode()) state += " · 休眠";
     } catch (RuntimeException ignored) {}
+    long late = System.currentTimeMillis() - due;
+    if (due > 0) state += " · 计划 " + time(due) + " · 相差 " + late + "ms";
     note(c, id, "收到闹钟 · " + state);
   }
 
   static synchronized String read(Context c) {
+    if (!enabled(c)) return "";
     StringBuilder status = new StringBuilder();
     try {
       if (android.os.Build.VERSION.SDK_INT >= 23) {

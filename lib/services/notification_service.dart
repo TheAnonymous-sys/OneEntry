@@ -196,6 +196,24 @@ class NotificationService {
     return await _android?.canScheduleExactNotifications() == true;
   }
 
+  static Future<bool> openDailyCalendarDraft(
+    int hour,
+    int minute, {
+    DateTime? now,
+  }) async {
+    final at = ReminderPlan.nextClock(now ?? DateTime.now(), hour, minute);
+    try {
+      return await _device.invokeMethod<bool>('openDailyCalendarDraft', {
+            'start': at.millisecondsSinceEpoch,
+          }) ==
+          true;
+    } on PlatformException {
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   static Future<void> openSettings() =>
       _device.invokeMethod<void>('openNotificationSettings');
 

@@ -13,6 +13,7 @@ class _ReminderTracePageState extends State<ReminderTracePage>
   static const _channel = MethodChannel(
     'dexterous.com/flutter/local_notifications',
   );
+  bool _enabled = false;
   String _lines = '';
   String? _error;
   int _request = 0;
@@ -35,19 +36,24 @@ class _ReminderTracePageState extends State<ReminderTracePage>
     if (state == AppLifecycleState.resumed) _load();
   }
 
-  Future<void> _load({bool clear = false}) async {
+  Future<void> _load({bool clear = false, bool start = false}) async {
     final request = ++_request;
     try {
       if (clear) await _channel.invokeMethod<void>('oneEntryClearTrace');
-      final text = await _channel.invokeMethod<String>('oneEntryReadTrace');
+      if (start) await _channel.invokeMethod<void>('oneEntryStartTrace');
+      final enabled = await _channel.invokeMethod<bool>('oneEntryTraceEnabled');
+      final text = enabled == true
+          ? await _channel.invokeMethod<String>('oneEntryReadTrace')
+          : '';
       if (!mounted || request != _request) return;
       setState(() {
+        _enabled = enabled == true;
         _error = null;
         _lines = text ?? '';
       });
     } on Object {
       if (!mounted || request != _request) return;
-      setState(() => _error = '无法读取记录，请确认使用的是一笔日志测试版');
+      setState(() => _error = '无法读取记录，请确认使用的是一笔跨天测试版');
     }
   }
 
@@ -75,9 +81,16 @@ class _ReminderTracePageState extends State<ReminderTracePage>
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('最新记录在上。本机保留最近 64 条，不记录账目内容。'),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('跨天记录 48 小时'),
+            subtitle: const Text('关闭会清空。到期停止记录，下次访问时清除。'),
+            value: _enabled,
+            onChanged: (value) => _load(start: value, clear: !value),
+          ),
+          const Text('本机保留最近 64 条提醒、开关界面和系统状态记录，包含时间，不含账目。分享前请检查。'),
           const SizedBox(height: 8),
-          const Text('收到闹钟表示应用接到回调。提交返回后，仍需查看手机是否显示通知。'),
+          const Text('恢复重排表示系统要求重新安排。启动后补发不能算作准时送达。最新记录在上。'),
           const SizedBox(height: 8),
           Wrap(
             spacing: 16,
@@ -88,7 +101,7 @@ class _ReminderTracePageState extends State<ReminderTracePage>
               ),
               TextButton(
                 onPressed: () => _load(clear: true),
-                child: const Text('清空记录'),
+                child: const Text('停止并清空'),
               ),
             ],
           ),

@@ -228,6 +228,12 @@ class _SettingsPageState extends State<SettingsPage>
                         ),
                         onTap: _pickReminderTime,
                       ),
+                    ListTile(
+                      title: const Text('添加到系统日历'),
+                      subtitle: const Text('由日历独立提醒，可在一笔关闭时使用'),
+                      trailing: const Icon(Icons.calendar_month_outlined),
+                      onTap: _openCalendarDraft,
+                    ),
                     ValueListenableBuilder<QuickEntryMode>(
                       valueListenable: QuickEntryBar.instance.mode,
                       builder: (context, mode, child) => ListTile(
@@ -924,6 +930,52 @@ class _SettingsPageState extends State<SettingsPage>
     }
     if (!mounted) return;
     setState(() => _exactAlarmAllowed = exactAlarm);
+  }
+
+  Future<void> _openCalendarDraft() async {
+    final c = widget.controller;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: c.dailyReminderHour,
+        minute: c.dailyReminderMinute,
+      ),
+      helpText: '选择日历提醒时间',
+    );
+    if (!mounted || time == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('在日历中创建记账提醒？'),
+        content: Text(
+          '将打开日历，预填「记账提醒」和每天 ${time.format(context)}。'
+          '请核对「每天重复」和「开始时提醒」后保存，并允许日历发送通知。\n\n'
+          '一笔不会读取日历或写入账目。若选择云端日历，日程可能同步到账号。'
+          '之后请在日历里修改或删除，重复添加或同时开启一笔提醒可能收到多条通知。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('打开日历'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final opened = await NotificationService.openDailyCalendarDraft(
+      time.hour,
+      time.minute,
+    );
+    if (!mounted || opened) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('无法打开日历，请手动创建每天 ${time.format(context)} 的日程，设为开始时提醒'),
+      ),
+    );
   }
 
   Future<void> _toggleDailyReminder(bool enabled) async {

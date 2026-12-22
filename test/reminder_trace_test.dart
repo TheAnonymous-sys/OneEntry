@@ -8,11 +8,19 @@ void main() {
     const channel = MethodChannel('dexterous.com/flutter/local_notifications');
     final messenger = tester.binding.defaultBinaryMessenger;
     var lines = '16:30:00.100  每日 · 收到闹钟 · 未在前台';
+    var enabled = true;
     final calls = <String>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
       if (call.method == 'oneEntryClearTrace') {
+        enabled = false;
         lines = '';
+        return null;
+      }
+      if (call.method == 'oneEntryTraceEnabled') return enabled;
+      if (call.method == 'oneEntryStartTrace') {
+        enabled = true;
+        lines = '已开启';
         return null;
       }
       if (call.method == 'oneEntryReadTrace') return lines;
@@ -26,13 +34,22 @@ void main() {
     await tester.tap(find.byTooltip('刷新'));
     await tester.pumpAndSettle();
     expect(find.text(lines), findsOneWidget);
-    await tester.tap(find.text('清空记录'));
+    await tester.tap(find.text('停止并清空'));
     await tester.pumpAndSettle();
     expect(find.text('暂无记录'), findsOneWidget);
+    expect(enabled, isFalse);
+    await tester.tap(find.byType(Switch));
+    await tester.pumpAndSettle();
+    expect(find.text('已开启'), findsOneWidget);
     expect(calls, [
+      'oneEntryTraceEnabled',
       'oneEntryReadTrace',
+      'oneEntryTraceEnabled',
       'oneEntryReadTrace',
       'oneEntryClearTrace',
+      'oneEntryTraceEnabled',
+      'oneEntryStartTrace',
+      'oneEntryTraceEnabled',
       'oneEntryReadTrace',
     ]);
   });

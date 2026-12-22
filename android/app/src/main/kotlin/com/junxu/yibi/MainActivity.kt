@@ -9,6 +9,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.CalendarContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -35,6 +36,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "systemTimeZone" -> result.success(java.util.TimeZone.getDefault().id)
+                "openDailyCalendarDraft" -> {
+                    val start = call.argument<Number>("start")?.toLong()
+                    val opened = start != null && openDailyCalendarDraft(start)
+                    result.success(opened)
+                }
                 "openNotificationSettings" -> {
                     openNotificationSettings()
                     result.success(null)
@@ -418,6 +424,32 @@ class MainActivity : FlutterActivity() {
         retire(2103, "DAILY_REMINDER_FALLBACK")
         for (code in 2110..2116) retire(code, "DAILY_REMINDER")
         prefs.edit().putBoolean("plugin_migrated", true).apply()
+    }
+
+    // The user chooses a calendar, reminder offset and whether to save.
+    // Never read calendar data or include ledger content in the intent.
+    private fun openDailyCalendarDraft(start: Long): Boolean {
+        val events = CalendarContract.Events.CONTENT_URI
+        for (action in listOf(Intent.ACTION_INSERT, Intent.ACTION_EDIT)) {
+            val draft = Intent(action).apply {
+                if (action == Intent.ACTION_INSERT) data = events
+                else type = "vnd.android.cursor.item/event"
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start + 5 * 60_000L)
+                putExtra(CalendarContract.Events.TITLE, "记账提醒")
+                putExtra(CalendarContract.Events.RRULE, "FREQ=DAILY")
+                putExtra(CalendarContract.Events.AVAILABILITY, CalendarContract.Events.AVAILABILITY_FREE)
+            }
+            try {
+                startActivity(draft)
+                return true
+            } catch (_: android.content.ActivityNotFoundException) {
+                // Some devices expose only the older edit intent.
+            } catch (_: SecurityException) {
+                return false
+            }
+        }
+        return false
     }
 
     private fun openNotificationSettings() {

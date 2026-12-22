@@ -80,8 +80,8 @@ jobs:
       - name: Check Dart formatting
         shell: bash
         run: |
-          dart format lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart test/diagnostic_log_test.dart
-          git diff --exit-code -- lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart test/diagnostic_log_test.dart
+          dart format lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart test/diagnostic_log_test.dart test/reminder_trace_test.dart
+          git diff --exit-code -- lib test/wallet_allowances_test.dart test/wallet_review_test.dart test/entry_sheet_smoke_test.dart test/reminder_plan_test.dart test/diagnostic_log_test.dart test/reminder_trace_test.dart
 
       - name: Analyze source
         shell: bash
@@ -113,18 +113,22 @@ jobs:
             echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
           fi
 
-      - name: Build a separate release-mode AA split test APK
+      - name: Build a separate release-mode overnight test APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         run: |
           echo "BUILD_MODE=release" >> "$GITHUB_ENV"
-          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.aasplit"\n            versionNameSuffix = "-aasplit-test"' android/app/build.gradle.kts
-          sed -i 's/android:label="一笔"/android:label="一笔分摊测试"/' android/app/src/main/AndroidManifest.xml
-          grep -Fq 'applicationIdSuffix = ".test.aasplit"' android/app/build.gradle.kts
-          grep -Fq 'android:label="一笔分摊测试"' android/app/src/main/AndroidManifest.xml
+          echo "TRACE_BUILD=true" >> "$GITHUB_ENV"
+          python3 tool/reminder_trace/prepare.py
+          flutter pub get --offline
+          grep -Fq '.trial_plugins/flutter_local_notifications' .flutter-plugins-dependencies
+          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.overnight"\n            versionNameSuffix = "-overnight-test"' android/app/build.gradle.kts
+          sed -i 's/android:label="一笔"/android:allowBackup="false" android:label="一笔跨天测试"/' android/app/src/main/AndroidManifest.xml
+          grep -Fq 'applicationIdSuffix = ".test.overnight"' android/app/build.gradle.kts
+          grep -Fq 'android:label="一笔跨天测试"' android/app/src/main/AndroidManifest.xml
 
       - name: Build smaller APKs by CPU architecture
         shell: bash
-        run: flutter build apk --${BUILD_MODE} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
+        run: flutter build apk --${BUILD_MODE} --dart-define=ONEENTRY_TRACE=${TRACE_BUILD:-false} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
 
       - name: Rename APKs with version
         shell: bash
@@ -134,11 +138,11 @@ jobs:
             mv "$apk" "$(dirname "$apk")/OneEntry-v${APP_VERSION}-${suffix}"
           done
 
-      - name: Upload AA split test build for Android phones
+      - name: Upload overnight test build for Android phones
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         uses: actions/upload-artifact@v4
         with:
-          name: OneEntry-aasplit-release-arm64
+          name: OneEntry-overnight-release-arm64
           path: build/app/outputs/flutter-apk/OneEntry-v*-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 7

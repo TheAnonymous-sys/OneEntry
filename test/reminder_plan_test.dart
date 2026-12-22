@@ -1,8 +1,31 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:yibi/services/reminder_plan.dart';
 import 'package:yibi/services/notification_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  test('日历只传下一次开始时间，不写入账本或调用通知权限', () async {
+    const channel = MethodChannel('com.junxu.yibi/notifications');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return calls.length == 1;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final now = DateTime(2026, 12, 22, 19, 1);
+    Future<bool> draft(int hour) => NotificationService.openDailyCalendarDraft(
+      hour,
+      40,
+      now: now,
+    );
+    expect(await draft(18), isTrue);
+    expect(await draft(20), isFalse);
+    expect(calls.map((call) => call.method), ['openDailyCalendarDraft', 'openDailyCalendarDraft']);
+    expect(calls.first.arguments, {'start': DateTime(2026, 12, 23, 18, 40).millisecondsSinceEpoch});
+    expect(calls.last.arguments, {'start': DateTime(2026, 12, 22, 20, 40).millisecondsSinceEpoch});
+  });
   final open = DateTime(2026, 12, 19, 20, 49);
   test('daily reminder keeps one identity before and after its time', () {
     final slot = ReminderPlan.daily(open, 20, 0);

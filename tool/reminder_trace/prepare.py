@@ -32,7 +32,18 @@ def after(file, marker, extra):
     patch(file, marker, marker + "\n" + extra)
 
 
-after(plugin, "    switch (call.method) {", """      case "oneEntryReadTrace":
+boot = java / "ScheduledNotificationBootReceiver.java"
+patch(boot, "        FlutterLocalNotificationsPlugin.rescheduleNotifications(context);",
+      """        OneEntryTrace.restored(context, action);
+        FlutterLocalNotificationsPlugin.rescheduleNotifications(context);""")
+after(plugin, "    switch (call.method) {", """      case "oneEntryStartTrace":
+        OneEntryTrace.start(applicationContext);
+        result.success(null);
+        return;
+      case "oneEntryTraceEnabled":
+        result.success(OneEntryTrace.enabled(applicationContext));
+        return;
+      case "oneEntryReadTrace":
         result.success(OneEntryTrace.read(applicationContext));
         return;
       case "oneEntryClearTrace":
@@ -50,7 +61,7 @@ patch(plugin, setup, """    try {
       OneEntryTrace.note(context, notificationDetails.id, "安排失败 · " + failure.getClass().getSimpleName());
       throw failure;
     }
-    OneEntryTrace.scheduled(context, notificationDetails.id, epochMilli, notificationDetails.scheduleMode);""")
+    OneEntryTrace.scheduled(context, notificationDetails.id, epochMilli, notificationDetails.scheduleMode, !updateScheduledNotificationsCache);""")
 
 # Carry only the numeric id so a decode failure is visible even before Gson runs.
 start = "  private static void zonedScheduleNotification("
@@ -60,10 +71,14 @@ section = text[text.index(start):text.index(end, text.index(start))]
 marker = "    Intent notificationIntent = new Intent(context, ScheduledNotificationReceiver.class);"
 assert section.count(marker) == 1
 patch(plugin, section, section.replace(marker, marker + """
-    notificationIntent.putExtra("oneEntryTraceId", (int) notificationDetails.id);"""))
+    notificationIntent.putExtra("oneEntryTraceId", (int) notificationDetails.id);
+    notificationIntent.putExtra("oneEntryPlanned", ZonedDateTime.of(
+        LocalDateTime.parse(notificationDetails.scheduledDateTime),
+        ZoneId.of(notificationDetails.timeZoneName)).toInstant().toEpochMilli());"""))
 after(receiver, "  public void onReceive(final Context context, Intent intent) {",
       """    int traceId = intent.getIntExtra("oneEntryTraceId", -1);
-    OneEntryTrace.receive(context, traceId);""")
+    long planned = intent.getLongExtra("oneEntryPlanned", 0L);
+    OneEntryTrace.receive(context, traceId, planned);""")
 patch(receiver, "      NotificationDetails notificationDetails = gson.fromJson(notificationDetailsJson, type);",
       """      NotificationDetails notificationDetails;
       try {
@@ -73,11 +88,17 @@ patch(receiver, "      NotificationDetails notificationDetails = gson.fromJson(n
         throw failure;
       }""")
 patch(receiver, "      FlutterLocalNotificationsPlugin.showNotification(context, notificationDetails);",
-      """      try {
+      """      String originalTitle = notificationDetails.title;
+      try {
+        if (traceId == 4100 && planned > 0 && System.currentTimeMillis() - planned >= 60000L) {
+          notificationDetails.title = "记账提醒（延迟补发）";
+        }
         FlutterLocalNotificationsPlugin.showNotification(context, notificationDetails);
       } catch (RuntimeException failure) {
         OneEntryTrace.note(context, traceId, "通知失败 · " + failure.getClass().getSimpleName());
         throw failure;
+      } finally {
+        notificationDetails.title = originalTitle;
       }""")
 after(plugin, "      notificationManagerCompat.notify(notificationDetails.id, notification);",
       '      OneEntryTrace.note(context, notificationDetails.id, "通知提交已返回");')
