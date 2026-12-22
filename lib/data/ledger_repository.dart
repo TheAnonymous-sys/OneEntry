@@ -1226,6 +1226,8 @@ class LedgerRepository {
             'local_date': _dateKey(draft.occurredAt),
             'timezone': draft.occurredAt.timeZoneName,
             'note': draft.note,
+            if (draft.customSplit != null)
+              'custom_split': draft.customSplit! ? 1 : 0,
             'outside_budget': draft.outsideBudget ? 1 : 0,
             'initiated_by_member_id': draft.initiatedByMemberId,
             'recorded_by_member_id': draft.recordedByMemberId,
@@ -1268,6 +1270,7 @@ class LedgerRepository {
         toAccountId: draft.toAccountId,
         memberIds: List<int>.from(draft.memberIds),
         memberShares: memberShares,
+        customSplit: draft.customSplit,
         fundings: fundings,
         outsideBudget: draft.outsideBudget,
         initiatedByMemberId: draft.initiatedByMemberId,
@@ -1330,6 +1333,7 @@ class LedgerRepository {
           'local_date': _dateKey(next.occurredAt),
           'timezone': next.occurredAt.timeZoneName,
           'note': next.note,
+          'custom_split': next.usesCustomSplit ? 1 : 0,
           'outside_budget': next.outsideBudget ? 1 : 0,
           'initiated_by_member_id': next.initiatedByMemberId,
           'recorded_by_member_id': next.recordedByMemberId,
@@ -2218,6 +2222,7 @@ class LedgerRepository {
             toAccountId: entry.toAccountId,
             memberIds: entry.memberIds,
             memberShares: entry.memberShares,
+            customSplit: entry.customSplit,
             outsideBudget: entry.outsideBudget,
             recurring: entry.recurring,
             recurringFrequency: entry.recurringFrequency,
@@ -2241,6 +2246,7 @@ class LedgerRepository {
           await _applyBalance(txn, moved, 1, fundings: movedFundings);
           await _insertDebts(txn, entry.id, moved.type, entry.walletSources);
         }
+        if (updatePayers) values['custom_split'] = 0;
         if (changeNote) values['note'] = note;
         if (values.length > 1) {
           await txn.update(
@@ -2251,7 +2257,7 @@ class LedgerRepository {
           );
         }
         if (updatePayers) {
-          final List<MemberShare> payerShares = _equalMemberShares(
+          final List<MemberShare> payerShares = equalMemberShares(
             payerIds,
             _minor(entry.amount),
           );
@@ -3282,6 +3288,7 @@ class LedgerRepository {
       memberIds: memberIds,
       memberShares: memberShares,
       fundings: fundings,
+      customSplit: row['custom_split'] == null ? null : row['custom_split'] == 1,
       outsideBudget: ((row['outside_budget'] as int?) ?? 0) == 1,
       initiatedByMemberId: row['initiated_by_member_id'] as int?,
       recordedByMemberId: row['recorded_by_member_id'] as int?,
@@ -3463,7 +3470,7 @@ class LedgerRepository {
   }) async {
     final List<MemberShare> resolved = shares.isNotEmpty
         ? shares
-        : _equalMemberShares(memberIds, amountMinor);
+        : equalMemberShares(memberIds, amountMinor);
     if (resolved.isEmpty) return;
     for (final MemberShare item in resolved) {
       final int share = _minor(item.amount);
@@ -3474,18 +3481,6 @@ class LedgerRepository {
         'share_ratio': amountMinor == 0 ? 0 : share / amountMinor,
       });
     }
-  }
-
-  List<MemberShare> _equalMemberShares(List<int> memberIds, int amountMinor) {
-    final List<int> ids = memberIds.toSet().toList();
-    if (ids.isEmpty) return const <MemberShare>[];
-    final int base = amountMinor ~/ ids.length;
-    int remainder = amountMinor % ids.length;
-    return ids.map((int memberId) {
-      final int share = base + (remainder > 0 ? 1 : 0);
-      if (remainder > 0) remainder--;
-      return MemberShare(memberId: memberId, amount: share / 100);
-    }).toList();
   }
 
   List<MemberShare> _resolvedMemberShares(LedgerEntry entry) {
@@ -3500,7 +3495,7 @@ class LedgerRepository {
         throw StateError('支出归属或收入归属金额合计必须等于账目金额');
       }
     }
-    return _equalMemberShares(entry.memberIds, amountMinor);
+    return equalMemberShares(entry.memberIds, amountMinor);
   }
 
   Future<List<EntryFunding>> _resolveFundings(

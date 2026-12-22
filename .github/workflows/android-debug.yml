@@ -113,14 +113,14 @@ jobs:
             echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
           fi
 
-      - name: Build a separate release-mode diagnostics APK
+      - name: Build a separate release-mode AA split test APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         run: |
           echo "BUILD_MODE=release" >> "$GITHUB_ENV"
-          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.diagnostics"\n            versionNameSuffix = "-diagnostics-test"' android/app/build.gradle.kts
-          sed -i 's/android:label="一笔"/android:label="一笔诊断测试"/' android/app/src/main/AndroidManifest.xml
-          grep -Fq 'applicationIdSuffix = ".test.diagnostics"' android/app/build.gradle.kts
-          grep -Fq 'android:label="一笔诊断测试"' android/app/src/main/AndroidManifest.xml
+          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.aasplit"\n            versionNameSuffix = "-aasplit-test"' android/app/build.gradle.kts
+          sed -i 's/android:label="一笔"/android:label="一笔分摊测试"/' android/app/src/main/AndroidManifest.xml
+          grep -Fq 'applicationIdSuffix = ".test.aasplit"' android/app/build.gradle.kts
+          grep -Fq 'android:label="一笔分摊测试"' android/app/src/main/AndroidManifest.xml
 
       - name: Build smaller APKs by CPU architecture
         shell: bash
@@ -134,11 +134,11 @@ jobs:
             mv "$apk" "$(dirname "$apk")/OneEntry-v${APP_VERSION}-${suffix}"
           done
 
-      - name: Upload notification test build for Android phones
+      - name: Upload AA split test build for Android phones
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         uses: actions/upload-artifact@v4
         with:
-          name: OneEntry-diagnostics-release-arm64
+          name: OneEntry-aasplit-release-arm64
           path: build/app/outputs/flutter-apk/OneEntry-v*-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 7

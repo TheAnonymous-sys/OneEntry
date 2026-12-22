@@ -38,6 +38,47 @@ void main() {
     return (await repo.load()).walletAllowances.single;
   }
 
+  test('旧版账目升级保留分摊，手动模式经修改和备份恢复仍可识别', () async {
+    final dir = await Directory.systemTemp.createTemp('aa_upgrade');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/old.db';
+    final old = AppDatabase(path: path, version: 12, seedOnCreate: false);
+    final original = LedgerRepository(old);
+    await original.addAccount(name: '现金', openingBalance: 14);
+    for (var i = 1; i <= 3; i++) {
+      await original.addMember(name: '成员$i', colorValue: i);
+    }
+    LedgerEntry entry(bool? custom, {double amount = 12}) => LedgerEntry(
+      id: 1,
+      type: EntryType.expense,
+      amount: amount,
+      category: '餐饮',
+      occurredAt: DateTime(2026, 12, 22),
+      note: '',
+      accountId: 1,
+      memberIds: const [1, 2, 3],
+      memberShares: equalMemberShares([1, 2, 3], (amount * 100).round()),
+      customSplit: custom,
+    );
+    await original.addEntry(entry(null));
+    await old.close();
+    final upgraded = AppDatabase(path: path, seedOnCreate: false);
+    addTearDown(upgraded.close);
+    final store = LedgerRepository(upgraded);
+    Future<LedgerEntry> read() async => (await store.load()).entries.singleWhere((e) => e.type == EntryType.expense);
+    final legacy = await read();
+    expect(legacy.customSplit, isNull);
+    expect(legacy.usesCustomSplit, isFalse);
+    await store.updateEntry(legacy, entry(false, amount: 11));
+    final changed = await read();
+    expect(changed.customSplit, isFalse);
+    expect(changed.memberShares.map((s) => s.amount), [3.67, 3.67, 3.66]);
+    expect((await store.load()).accounts.single.balance, 3);
+    await store.updateEntry(changed, entry(true));
+    await store.replaceFromBackup(await store.exportBackup());
+    expect((await read()).usesCustomSplit, isTrue);
+  });
+
   test('升级只建空计划，不改原荷包', () async {
     final dir = await Directory.systemTemp.createTemp('wallet_upgrade');
     addTearDown(() => dir.delete(recursive: true));

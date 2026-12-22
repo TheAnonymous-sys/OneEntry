@@ -4,7 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
-  static const int schemaVersion = 12;
+  static const int schemaVersion = 13;
   static const String fileName = 'oneentry.db';
 
   AppDatabase({
@@ -47,6 +47,7 @@ class AppDatabase {
         if (version >= 10) await _migrate9To10(db);
         if (version >= 11) await _migrate10To11(db);
         if (version >= 12) await _migrate11To12(db);
+        if (version >= 13) await _migrate12To13(db);
         if (_seedOnCreate) await _seed(db);
       },
       onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -95,6 +96,10 @@ class AppDatabase {
           if (version < 12 && newVersion >= 12) {
             await _migrate11To12(txn);
             version = 12;
+          }
+          if (version < 13 && newVersion >= 13) {
+            await _migrate12To13(txn);
+            version = 13;
           }
           if (version != newVersion) {
             throw StateError(
@@ -916,6 +921,13 @@ class AppDatabase {
         last_confirmed TEXT
       )
     ''');
+  }
+
+  Future<void> _migrate12To13(DatabaseExecutor db) async {
+    await db.execute(
+      'ALTER TABLE transactions ADD COLUMN custom_split INTEGER '
+      'CHECK(custom_split IN (0, 1))',
+    );
   }
 
   Future<void> _seed(Database db) async {

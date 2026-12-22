@@ -147,6 +147,7 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
       toAccountId: entry.toAccountId,
       memberIds: List<int>.from(entry.memberIds),
       memberShares: List<MemberShare>.from(entry.memberShares),
+      customSplit: entry.customSplit,
       fundings: List<EntryFunding>.from(entry.fundings),
       outsideBudget: entry.outsideBudget,
       initiatedByMemberId: entry.initiatedByMemberId,

@@ -35,6 +35,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   final Set<int> _recorders = <int>{};
   final Map<int, double> _customPayerAmounts = <int, double>{};
   bool _customPayerSplit = false;
+  List<MemberShare> _originalEqualShares = const [];
   bool _manualWalletSource = false;
   bool _preserveIncomeSources = false;
   int? _manualWalletSourceMemberId;
@@ -94,7 +95,9 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
               ? source.recorderIds
               : <int>[?source.recordedByMemberId],
         );
-      if (source.memberShares.isNotEmpty) {
+      if (!source.usesCustomSplit) {
+        _originalEqualShares = source.memberShares;
+      } else {
         _customPayerSplit = true;
         _customPayerAmounts
           ..clear()
@@ -304,6 +307,9 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
             ? const <int>[]
             : _members.toList(),
         memberShares: payerShares,
+        customSplit: _customPayerSplit &&
+            payerShares.length > 1 &&
+            payerShares.every((s) => _customPayerAmounts[s.memberId] == s.amount),
         fundings: fundings,
         walletSources: walletSources,
         outsideBudget: _type == EntryType.expense && _outsideBudget,
@@ -620,6 +626,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       _members.length > 1 &&
       !_publicIncome &&
       (_type == EntryType.income ||
+          widget.initial != null ||
           _customPayerSplit ||
           widget.controller.splitMode == 'custom');
 
@@ -642,6 +649,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       if (!_members.containsAll(result) || !result.containsAll(_members)) {
         _preserveIncomeSources = false;
         _customPayerSplit = false;
+        _originalEqualShares = const [];
         _customPayerAmounts.clear();
       }
       _members
@@ -674,12 +682,18 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
             members: members
                 .where((LedgerMember member) => _members.contains(member.id))
                 .toList(),
-            initial: _customPayerAmounts,
+            initial: _customPayerSplit
+                ? _customPayerAmounts
+                : {
+                    for (final share in _memberSharesForSave(amount))
+                      share.memberId: share.amount,
+                  },
           ),
         );
     if (!mounted || result == null) return;
     setState(() {
       _preserveIncomeSources = false;
+      _originalEqualShares = const [];
       _customPayerSplit = result.custom;
       _customPayerAmounts
         ..clear()
@@ -844,6 +858,32 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     return List<EntryFunding>.from(_fundings);
   }
 
+  // updateEntry reverses the original expense before applying its replacement.
+  // Mirror that for validation only. A repeated entry (draft) gets no credit.
+  double _availableAccount(LedgerAccount account) {
+    var available = account.availableToSpend;
+    final original = widget.initial;
+    if (original != null && original.type == EntryType.expense) {
+      for (final part in original.fundings) {
+        if (part.accountId == account.id) available += part.amount;
+      }
+    }
+    return available;
+  }
+
+  double _availableWallet(int? id) {
+    double available = id == null
+        ? widget.controller.commonFund
+        : widget.controller.memberWallets[id] ?? 0;
+    final original = widget.initial;
+    if (original != null && original.type == EntryType.expense) {
+      for (final part in original.walletSources) {
+        if (part.sourceMemberId == id) available += part.amount;
+      }
+    }
+    return available;
+  }
+
   List<EntryFunding> _suggestFundings(double amount) {
     final List<LedgerAccount> active = widget.controller.accounts
         .where(
@@ -861,7 +901,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     int remaining = (amount * 100).round();
     final List<EntryFunding> result = <EntryFunding>[];
     for (final LedgerAccount account in active) {
-      final int available = (account.availableToSpend * 100).round().clamp(
+      final int available = (_availableAccount(account) * 100).round().clamp(
         0,
         remaining,
       );
@@ -898,15 +938,16 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         );
       }
     }
-    int assigned = 0;
-    final List<int> ids = _members.toList();
-    return ids.map((int memberId) {
-      final int share = memberId == ids.last
-          ? totalMinor - assigned
-          : totalMinor ~/ ids.length;
-      assigned += share;
-      return MemberShare(memberId: memberId, amount: share / 100);
-    }).toList();
+    // Changing only a note must not move spare cents to a different member.
+    if (_originalEqualShares.isNotEmpty &&
+        _originalEqualShares.fold<int>(
+              0,
+              (sum, share) => sum + (share.amount * 100).round(),
+            ) ==
+            totalMinor) {
+      return _originalEqualShares;
+    }
+    return equalMemberShares(_members, totalMinor);
   }
 
   Future<List<WalletSource>?> _walletSourcesForSave(
@@ -925,9 +966,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     }
     if (_manualWalletSource) {
       if (_type == EntryType.expense) {
-        final double available = _manualWalletSourceMemberId == null
-            ? widget.controller.commonFund
-            : widget.controller.memberWallets[_manualWalletSourceMemberId] ?? 0;
+        final double available = _availableWallet(_manualWalletSourceMemberId);
         if (available + .004 < amount) {
           final String source = _manualWalletSourceMemberId == null
               ? '公共资金'
@@ -972,7 +1011,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           .toList();
     }
     if (payerShares.isEmpty) {
-      if (widget.controller.commonFund + .004 < amount) {
+      if (_availableWallet(null) + .004 < amount) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(const SnackBar(content: Text('公共资金不足，请更换扣款荷包')));
@@ -1027,10 +1066,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           used: used,
         );
         if (choice == null || !mounted) return null;
-        final double available = choice.sourceMemberId == null
-            ? widget.controller.commonFund - (used[null] ?? 0)
-            : (widget.controller.memberWallets[choice.sourceMemberId] ?? 0) -
-                  (used[choice.sourceMemberId] ?? 0);
+        final double available = _availableWallet(choice.sourceMemberId) -
+            (used[choice.sourceMemberId] ?? 0);
         final double take = remaining < available ? remaining : available;
         if (take <= .004) return null;
         result.add(
@@ -1059,9 +1096,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     required List<WalletSource> result,
   }) {
     if (requested <= .004) return 0;
-    final double balance = sourceMemberId == null
-        ? widget.controller.commonFund
-        : widget.controller.memberWallets[sourceMemberId] ?? 0;
+    final double balance = _availableWallet(sourceMemberId);
     final double available = balance - (used[sourceMemberId] ?? 0);
     final double take = requested < available ? requested : available;
     if (take <= .004) return requested;
@@ -1091,7 +1126,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     final String payerName = _memberName(members, payerId);
     final List<_WalletSourceChoice> choices = <_WalletSourceChoice>[];
     final double commonAvailable =
-        widget.controller.commonFund - (used[null] ?? 0);
+        _availableWallet(null) - (used[null] ?? 0);
     if (commonAvailable > .004) {
       choices.add(
         _WalletSourceChoice(label: '公共资金', available: commonAvailable),
@@ -1100,8 +1135,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     for (final LedgerMember member in members) {
       if (member.id == payerId) continue;
       final double available =
-          (widget.controller.memberWallets[member.id] ?? 0) -
-          (used[member.id] ?? 0);
+          _availableWallet(member.id) - (used[member.id] ?? 0);
       if (available <= .004) continue;
       choices.add(
         _WalletSourceChoice(
@@ -1172,7 +1206,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           .firstOrNull;
       if (account == null || account.archived) return '所选账户不可用';
       if (account.kind == AccountKind.loan) return '贷款账户不能直接用于支付';
-      final double available = account.availableToSpend;
+      final double available = _availableAccount(account);
       if (item.value - available > .004) {
         return '所选账户资金不足，请调整账户或使用组合付款';
       }
@@ -1966,20 +2000,16 @@ class _PayerSplitSheet extends StatefulWidget {
 }
 
 class _PayerSplitSheetState extends State<_PayerSplitSheet> {
+  bool _edited = false;
   final Map<int, TextEditingController> _inputs =
       <int, TextEditingController>{};
 
   @override
   void initState() {
     super.initState();
-    final int cents = (widget.total * 100).round();
-    final int count = widget.members.length;
-    final int equal = count == 0 ? 0 : cents ~/ count;
     for (final LedgerMember member in widget.members) {
-      final int share =
-          equal + (member == widget.members.last ? cents % count : 0);
       _inputs[member.id] = TextEditingController(
-        text: (widget.initial[member.id] ?? share / 100).toStringAsFixed(2),
+        text: (widget.initial[member.id] ?? 0).toStringAsFixed(2),
       );
     }
   }
@@ -2033,7 +2063,7 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                   onPressed: complete
                       ? () => Navigator.pop(
                           context,
-                          _PayerSplitResult(
+                          !_edited ? null : _PayerSplitResult(
                             custom: true,
                             amounts: <int, double>{
                               for (final MapEntry<int, TextEditingController>
@@ -2048,6 +2078,13 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                 ),
               ],
             ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(
+              context,
+              const _PayerSplitResult(custom: false, amounts: {}),
+            ),
+            child: const Text('改为自动均分'),
           ),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -2071,7 +2108,7 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                       labelText: member.name,
                       prefixText: '¥ ',
                     ),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => _edited = true),
                   ),
                 );
               }).toList(),

@@ -551,11 +551,125 @@ void main() {
 
     expect(saved, isNotNull);
     expect(saved!.memberShares, hasLength(2));
+    expect(saved!.customSplit, isTrue);
     expect(saved!.memberShares[0].amount, 3);
     expect(saved!.memberShares[1].amount, 7);
     expect(saved!.walletSources, hasLength(2));
     expect(saved!.walletSources[0].amount, 3);
     expect(saved!.walletSources[1].amount, 7);
+  });
+
+  group('编辑多人分摊', () {
+    Future<void> open(
+      WidgetTester tester,
+      List<double> amounts,
+      ValueChanged<LedgerEntry> onSaved, {
+      bool? custom,
+    }) async {
+      final controller = LedgerController(LedgerRepository(AppDatabase()))
+        ..accounts.add(LedgerAccount(id: 1, name: '现金', balance: 2))
+        ..commonFund = 2
+        ..splitMode = 'equal';
+      addTearDown(controller.dispose);
+      for (var i = 1; i <= 3; i++) {
+        controller.members.add(LedgerMember(id: i, name: '成员$i', colorValue: i));
+      }
+      final total = amounts.fold<int>(0, (sum, a) => sum + (a * 100).round()) / 100;
+      final initial = LedgerEntry(
+        id: 7,
+        type: EntryType.expense,
+        amount: total,
+        category: '餐饮',
+        occurredAt: DateTime(2026, 12, 22),
+        note: '',
+        accountId: 1,
+        memberIds: const [1, 2, 3],
+        customSplit: custom,
+        memberShares: [
+          for (var i = 0; i < 3; i++)
+            MemberShare(memberId: i + 1, amount: amounts[i]),
+        ],
+        walletSources: [
+          for (var i = 0; i < 3; i++)
+            WalletSource(payerMemberId: i + 1, amount: amounts[i]),
+        ],
+        fundings: [EntryFunding(accountId: 1, amount: total)],
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: _EntryHarness(controller: controller, initial: initial, onSaved: onSaved),
+        ),
+      );
+      await tester.tap(find.text('打开记账'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> save(WidgetTester tester, String amount) async {
+      await tester.enterText(find.byType(TextField).first, amount);
+      await tester.tap(find.byTooltip('保存'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('三人全体旧账直接从 12 改为 11，公共扣款同步更新', (tester) async {
+      LedgerEntry? saved;
+      await open(tester, [4, 4, 4], (e) => saved = e);
+      await save(tester, '11');
+      expect(saved!.id, 7);
+      expect(saved!.memberIds, [1, 2, 3]);
+      expect(saved!.customSplit, isFalse);
+      expect(saved!.amount, 11);
+      expect(saved!.memberShares.map((s) => s.amount), [3.67, 3.67, 3.66]);
+      expect(saved!.walletSources.map((s) => s.amount), [3.67, 3.67, 3.66]);
+      expect(saved!.walletSources.every((s) => s.common), isTrue);
+      expect(saved!.fundings.single.amount, 11);
+    });
+
+    testWidgets('旧版尾差集中给一人，原金额保存不重排', (tester) async {
+      LedgerEntry? saved;
+      await open(tester, [3.66, 3.68, 3.66], (e) => saved = e);
+      await save(tester, '11');
+      expect(saved!.customSplit, isFalse);
+      expect(saved!.memberShares.map((s) => s.amount), [3.66, 3.68, 3.66]);
+    });
+
+    testWidgets('旧版尾差分配也可继续自动均分', (tester) async {
+      LedgerEntry? saved;
+      await open(tester, [3.66, 3.67, 3.67], (e) => saved = e);
+      await save(tester, '12');
+      expect(saved!.memberShares.map((s) => s.amount), [4, 4, 4]);
+    });
+
+    testWidgets('旧账手动分摊不被改写，可以主动切换为均分', (tester) async {
+      LedgerEntry? saved;
+      await open(tester, [2, 4, 6], (e) => saved = e);
+      await save(tester, '11');
+      expect(saved, isNull);
+      expect(find.text('自定义分摊金额合计必须等于账目金额'), findsOneWidget);
+      await tester.ensureVisible(find.text('分摊金额'));
+      await tester.tap(find.text('分摊金额'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('改为自动均分'));
+      await tester.pumpAndSettle();
+      await save(tester, '11');
+      expect(saved!.customSplit, isFalse);
+      expect(saved!.memberShares.map((s) => s.amount), [3.67, 3.67, 3.66]);
+    });
+
+    testWidgets('明确手填的 4/4/4 仍按手动分摊校验', (tester) async {
+      LedgerEntry? saved;
+      await open(tester, [4, 4, 4], (e) => saved = e, custom: true);
+      await save(tester, '11');
+      expect(saved, isNull);
+      expect(find.text('自定义分摊金额合计必须等于账目金额'), findsOneWidget);
+    });
+
+    testWidgets('不能超过原支出加剩余余额', (tester) async {
+      LedgerEntry? saved;
+      await open(tester, [4, 4, 4], (e) => saved = e);
+      await save(tester, '14.01');
+      expect(saved, isNull);
+      expect(find.text('所选账户资金不足，请调整账户或使用组合付款'), findsOneWidget);
+    });
   });
 
   testWidgets('全局 AA 设置会直接均分多人账目', (WidgetTester tester) async {
@@ -595,6 +709,7 @@ void main() {
     await tester.tap(find.byTooltip('保存'));
     await tester.pumpAndSettle();
     expect(saved, isNotNull);
+    expect(saved!.customSplit, isFalse);
     expect(saved!.memberShares.map((item) => item.amount), <double>[5, 5]);
   });
 
