@@ -59,6 +59,10 @@ void main() {
       memberIds: const [1, 2, 3],
       memberShares: equalMemberShares([1, 2, 3], (amount * 100).round()),
       customSplit: custom,
+      walletSources: [
+        for (final part in equalMemberShares([1, 2, 3], (amount * 100).round()))
+          WalletSource(payerMemberId: part.memberId, amount: part.amount),
+      ],
     );
     await original.addEntry(entry(null));
     await old.close();
@@ -75,6 +79,7 @@ void main() {
     expect(changed.customSplit, isFalse);
     expect(changed.memberShares.map((s) => s.amount), [3.67, 3.67, 3.66]);
     expect((await store.load()).accounts.single.balance, 3);
+    expect((await store.load()).commonFund, 3);
     await store.updateEntry(changed, entry(true));
     await store.replaceFromBackup(await store.exportBackup());
     expect((await read()).usesCustomSplit, isTrue);

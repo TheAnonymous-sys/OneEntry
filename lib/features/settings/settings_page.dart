@@ -190,7 +190,7 @@ class _SettingsPageState extends State<SettingsPage>
                   children: <Widget>[
                     ListTile(
                       title: const Text('多人金额分配'),
-                      subtitle: const Text('用于多人支出归属或收入归属的账目'),
+                      subtitle: const Text('新账默认使用，编辑时沿用原分配方式'),
                       trailing: Text(
                         widget.controller.splitMode == 'custom'
                             ? '自由填写  ›'
