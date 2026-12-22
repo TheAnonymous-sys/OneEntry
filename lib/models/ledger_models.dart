@@ -37,10 +37,7 @@ List<MemberShare> equalMemberShares(Iterable<int> memberIds, int totalMinor) {
   final extra = totalMinor % ids.length;
   return [
     for (var i = 0; i < ids.length; i++)
-      MemberShare(
-        memberId: ids[i],
-        amount: (base + (i < extra ? 1 : 0)) / 100,
-      ),
+      MemberShare(memberId: ids[i], amount: (base + (i < extra ? 1 : 0)) / 100),
   ];
 }
 
@@ -213,7 +210,8 @@ class LedgerEntry {
     final cents = memberShares.map((s) => (s.amount * 100).round()).toList();
     if (cents.every((c) => c == 0)) return false;
     final total = (amount * 100).round();
-    if (cents.length != memberIds.length || cents.reduce((a, b) => a + b) != total) {
+    if (cents.length != memberIds.length ||
+        cents.reduce((a, b) => a + b) != total) {
       return true;
     }
     final base = total ~/ cents.length;

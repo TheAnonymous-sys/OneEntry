@@ -572,9 +572,12 @@ void main() {
         ..splitMode = 'equal';
       addTearDown(controller.dispose);
       for (var i = 1; i <= 3; i++) {
-        controller.members.add(LedgerMember(id: i, name: '成员$i', colorValue: i));
+        controller.members.add(
+          LedgerMember(id: i, name: '成员$i', colorValue: i),
+        );
       }
-      final total = amounts.fold<int>(0, (sum, a) => sum + (a * 100).round()) / 100;
+      final total =
+          amounts.fold<int>(0, (sum, a) => sum + (a * 100).round()) / 100;
       final initial = LedgerEntry(
         id: 7,
         type: EntryType.expense,
@@ -597,7 +600,11 @@ void main() {
       );
       await tester.pumpWidget(
         MaterialApp(
-          home: _EntryHarness(controller: controller, initial: initial, onSaved: onSaved),
+          home: _EntryHarness(
+            controller: controller,
+            initial: initial,
+            onSaved: onSaved,
+          ),
         ),
       );
       await tester.tap(find.text('打开记账'));

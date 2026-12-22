@@ -3288,7 +3288,9 @@ class LedgerRepository {
       memberIds: memberIds,
       memberShares: memberShares,
       fundings: fundings,
-      customSplit: row['custom_split'] == null ? null : row['custom_split'] == 1,
+      customSplit: row['custom_split'] == null
+          ? null
+          : row['custom_split'] == 1,
       outsideBudget: ((row['outside_budget'] as int?) ?? 0) == 1,
       initiatedByMemberId: row['initiated_by_member_id'] as int?,
       recordedByMemberId: row['recorded_by_member_id'] as int?,

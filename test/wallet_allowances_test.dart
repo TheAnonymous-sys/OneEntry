@@ -65,7 +65,8 @@ void main() {
     final upgraded = AppDatabase(path: path, seedOnCreate: false);
     addTearDown(upgraded.close);
     final store = LedgerRepository(upgraded);
-    Future<LedgerEntry> read() async => (await store.load()).entries.singleWhere((e) => e.type == EntryType.expense);
+    Future<LedgerEntry> read() async => (await store.load()).entries
+        .singleWhere((e) => e.type == EntryType.expense);
     final legacy = await read();
     expect(legacy.customSplit, isNull);
     expect(legacy.usesCustomSplit, isFalse);

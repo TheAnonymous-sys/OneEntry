@@ -307,9 +307,12 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
             ? const <int>[]
             : _members.toList(),
         memberShares: payerShares,
-        customSplit: _customPayerSplit &&
+        customSplit:
+            _customPayerSplit &&
             payerShares.length > 1 &&
-            payerShares.every((s) => _customPayerAmounts[s.memberId] == s.amount),
+            payerShares.every(
+              (s) => _customPayerAmounts[s.memberId] == s.amount,
+            ),
         fundings: fundings,
         walletSources: walletSources,
         outsideBudget: _type == EntryType.expense && _outsideBudget,
@@ -1066,7 +1069,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           used: used,
         );
         if (choice == null || !mounted) return null;
-        final double available = _availableWallet(choice.sourceMemberId) -
+        final double available =
+            _availableWallet(choice.sourceMemberId) -
             (used[choice.sourceMemberId] ?? 0);
         final double take = remaining < available ? remaining : available;
         if (take <= .004) return null;
@@ -1125,8 +1129,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         .toList();
     final String payerName = _memberName(members, payerId);
     final List<_WalletSourceChoice> choices = <_WalletSourceChoice>[];
-    final double commonAvailable =
-        _availableWallet(null) - (used[null] ?? 0);
+    final double commonAvailable = _availableWallet(null) - (used[null] ?? 0);
     if (commonAvailable > .004) {
       choices.add(
         _WalletSourceChoice(label: '公共资金', available: commonAvailable),
@@ -2063,15 +2066,21 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                   onPressed: complete
                       ? () => Navigator.pop(
                           context,
-                          !_edited ? null : _PayerSplitResult(
-                            custom: true,
-                            amounts: <int, double>{
-                              for (final MapEntry<int, TextEditingController>
-                                  item
-                                  in _inputs.entries)
-                                item.key: double.tryParse(item.value.text) ?? 0,
-                            },
-                          ),
+                          !_edited
+                              ? null
+                              : _PayerSplitResult(
+                                  custom: true,
+                                  amounts: <int, double>{
+                                    for (final MapEntry<
+                                          int,
+                                          TextEditingController
+                                        >
+                                        item
+                                        in _inputs.entries)
+                                      item.key:
+                                          double.tryParse(item.value.text) ?? 0,
+                                  },
+                                ),
                         )
                       : null,
                   icon: const Icon(Icons.check),
