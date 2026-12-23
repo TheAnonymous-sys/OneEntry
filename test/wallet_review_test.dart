@@ -35,6 +35,49 @@ LedgerEntry item(
 void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
+  for (final cents in [1, 2, 3, 11]) {
+    for (final legacy in [true, false]) {
+      test('三人收入 ${cents} 分，保留全体归属，只写正数流水，旧版来源 $legacy', () async {
+        final app = AppDatabase(path: inMemoryDatabasePath, seedOnCreate: false);
+        addTearDown(app.close);
+        final repo = LedgerRepository(app);
+        await repo.addAccount(name: '原账户', openingBalance: 0);
+        await repo.addAccount(name: '收款账户', openingBalance: 0);
+        for (final name in ['甲', '乙', '丙']) {
+          await repo.addMember(name: name, colorValue: 1);
+        }
+        const ids = [1, 2, 3];
+        final shares = legacy
+            ? [for (final id in ids) MemberShare(memberId: id, amount: (cents ~/ 3 + (id == 3 ? cents % 3 : 0)) / 100)]
+            : equalMemberShares(ids, cents);
+        final saved = await repo.addEntry(LedgerEntry(
+          id: 0, type: EntryType.income, amount: cents / 100,
+          category: '其他收入', occurredAt: DateTime.now(), note: '',
+          accountId: 2, memberIds: ids, memberShares: shares,
+          walletSources: [
+            if (legacy) for (final share in shares)
+              WalletSource(amount: share.amount, sourceMemberId: share.memberId, payerMemberId: share.memberId),
+          ],
+        ));
+        final data = await repo.load();
+        final income = data.entries.singleWhere((e) => e.type == EntryType.income);
+        expect(income.id, saved.id);
+        expect(income.memberIds, ids);
+        expect(income.memberShares.map((s) => s.amount), shares.map((s) => s.amount));
+        expect(income.walletSources.every((s) => s.amount > 0), isTrue);
+        expect(income.walletSources.fold<int>(0, (a,s) => a + (s.amount * 100).round()), cents);
+        expect(data.accounts.singleWhere((a) => a.id == 1).balance, 0);
+        expect(data.accounts.singleWhere((a) => a.id == 2).balance, cents / 100);
+        expect((data.commonFund * 100).round() + data.memberWallets.values.fold<int>(0,(a,v)=> a + (v * 100).round()), cents);
+        await repo.deleteEntry(income);
+        final after = await repo.load();
+        expect(after.accounts.every((a)=>a.balance == 0), isTrue);
+        expect(after.memberWallets.values.every((v)=>v==0), isTrue);
+        expect(after.commonFund, 0);
+      });
+    }
+  }
+
   group('旧账核对', () {
     late LedgerRepository repo;
     late Database db;

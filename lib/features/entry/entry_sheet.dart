@@ -11,12 +11,79 @@ class EntrySheet extends StatefulWidget {
     required this.controller,
     this.initial,
     this.draft,
+    this.onCommit,
     super.key,
   });
 
   final LedgerController controller;
   final LedgerEntry? initial;
   final LedgerEntry? draft;
+  final Future<LedgerEntry> Function(LedgerEntry)? onCommit;
+
+  static Future<LedgerEntry?> open(
+    NavigatorState navigator, {
+    required LedgerController controller,
+    LedgerEntry? initial,
+    LedgerEntry? draft,
+  }) async {
+    final saved = await navigator.push<LedgerEntry>(
+      MaterialPageRoute<LedgerEntry>(
+        builder: (_) => EntrySheet(
+          controller: controller,
+          initial: initial,
+          draft: draft,
+          onCommit: (value) => controller.commitEntry(value, previous: initial),
+        ),
+      ),
+    );
+    if (saved == null) return null;
+
+    // Only reload after the transaction has returned. Never retry the write.
+    var refreshed = false;
+    try {
+      await controller.initialize();
+      refreshed = controller.entries.any((e) => e.id == saved.id);
+    } on Object {
+      // The load failure is recorded by the controller when diagnostics are on.
+    }
+    if (!navigator.mounted) return saved;
+    if (!refreshed) {
+      final overlay = navigator.overlay;
+      if (overlay != null) {
+        await showDialog<void>(
+          context: overlay.context,
+          builder: (context) => AlertDialog(
+            title: const Text('账目已写入'),
+            content: const Text('列表刷新失败，请重新打开一笔核对，避免重复记账。'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context), child: const Text('知道了')),
+            ],
+          ),
+        );
+      }
+      return saved;
+    }
+
+    final date = saved.occurredAt;
+    final label = switch (saved.type) {
+      EntryType.income => '收入',
+      EntryType.expense => '支出',
+      EntryType.transfer => '转账',
+      EntryType.adjustment => '余额调整',
+    };
+    final account = saved.fundings.length > 1
+        ? '多个账户'
+        : controller.accounts.where((a) => a.id == saved.accountId).firstOrNull?.name;
+    final message = [
+      '${label}已保存',
+      '${date.month}月${date.day}日',
+      if (account != null && saved.type != EntryType.transfer) account,
+    ].join(' · ');
+    ScaffoldMessenger.of(navigator.context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+    return saved;
+  }
 
   @override
   State<EntrySheet> createState() => _EntrySheetState();
@@ -199,12 +266,32 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     return null;
   }
 
+  bool _saving = false;
+
   Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await _submit();
+    } finally {
+      if (mounted && ModalRoute.of(context)?.isActive == true) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  Future<void> _submit() async {
     final double? amount = evaluateAmountExpression(_amountController.text);
     if (amount == null || amount <= 0) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('请输入有效的金额或算式')));
+      return;
+    }
+    if ((amount * 100).round() == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('账目金额至少为 0.01 元')),
+      );
       return;
     }
     if (_type == EntryType.transfer &&
@@ -293,8 +380,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         }
       }
     }
-    Navigator.of(context).pop(
-      LedgerEntry(
+    final draft = LedgerEntry(
         id: widget.initial?.id ?? 0,
         type: _type,
         amount: amount,
@@ -326,8 +412,40 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         visibility: EntryVisibility.all,
         recurring: _type != EntryType.transfer && _recurring,
         recurringFrequency: _frequency,
-      ),
     );
+    final commit = widget.onCommit;
+    if (commit == null) {
+      Navigator.of(context).pop(draft);
+      return;
+    }
+    final route = ModalRoute.of<LedgerEntry>(context)!;
+    final navigator = Navigator.of(context);
+    late final LedgerEntry saved;
+    try {
+      saved = await commit(draft);
+    } catch (error) {
+      if (!mounted) return;
+      final reason = error is StateError ? error.message : null;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(reason != null ? '账目未保存' : '未能确认保存结果'),
+          content: Text(reason != null
+              ? '$reason。已保留本页填写的内容。'
+              : '已保留本页填写的内容。请先核对账本和账户余额，避免重复记账。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('知道了')),
+          ],
+        ),
+      );
+      return;
+    }
+    if (!mounted || !route.isActive) return;
+    if (route.isCurrent) {
+      navigator.pop(saved);
+    } else {
+      navigator.removeRoute(route, saved);
+    }
   }
 
   @override
@@ -346,15 +464,21 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       memberId: _recorders.length == 1 ? _recorders.first : null,
     );
 
-    return Scaffold(
+    return PopScope<LedgerEntry>(
+      canPop: !_saving,
+      child: AbsorbPointer(
+        absorbing: _saving,
+        child: Scaffold(
       appBar: AppBar(
         centerTitle: true,
         title: Text(widget.initial == null ? '记一笔' : '编辑账目'),
         actions: <Widget>[
           IconButton(
             tooltip: '保存',
-            onPressed: _save,
-            icon: const Icon(Icons.check_rounded),
+            onPressed: _saving ? null : _save,
+            icon: _saving
+                ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.check_rounded),
           ),
           const SizedBox(width: 4),
         ],
@@ -592,7 +716,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           ),
         ),
       ),
-    );
+    )));
   }
 
   Future<void> _pickAccount({
@@ -888,6 +1012,9 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   }
 
   List<EntryFunding> _suggestFundings(double amount) {
+    if (_type == EntryType.income) {
+      return [EntryFunding(accountId: _accountId, amount: amount)];
+    }
     final List<LedgerAccount> active = widget.controller.accounts
         .where(
           (LedgerAccount account) =>
@@ -1289,6 +1416,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         _manualWalletSource = value == EntryType.income;
         _manualWalletSourceMemberId = null;
       }
+      if (_type != value) _fundings.clear();
       _type = value;
       if (_type == EntryType.transfer) {
         _recurring = false;

@@ -3506,6 +3506,7 @@ class LedgerRepository {
   ) async {
     if (entry.type == EntryType.adjustment) return const <EntryFunding>[];
     final int amountMinor = _minor(entry.amount);
+    if (amountMinor <= 0) throw StateError('账目金额至少为 0.01 元');
     if (entry.fundings.isNotEmpty) {
       final int total = entry.fundings.fold<int>(
         0,
@@ -3515,7 +3516,7 @@ class LedgerRepository {
         throw StateError('支付明细合计必须等于账目金额');
       }
       for (final EntryFunding funding in entry.fundings) {
-        if (funding.amount <= 0) throw StateError('支付金额必须大于 0');
+        if (_minor(funding.amount) <= 0) throw StateError('账户分配金额至少为 0.01 元');
         await _validateFundingAccount(db, entry.type, funding.accountId);
       }
       return entry.fundings;
@@ -3647,12 +3648,17 @@ class LedgerRepository {
       if (total != _minor(entry.amount)) {
         throw StateError('荷包金额合计必须等于账目金额');
       }
-      return entry.walletSources;
+      if (entry.walletSources.any((source) => source.amount < 0)) {
+        throw StateError('荷包金额不能为负数');
+      }
+      // Zero shares still identify participants, but never move any money.
+      return entry.walletSources.where((source) => _minor(source.amount) > 0).toList();
     }
     if (memberShares.isEmpty) {
       return <WalletSource>[WalletSource(amount: entry.amount)];
     }
     return memberShares
+        .where((share) => _minor(share.amount) != 0)
         .map(
           (MemberShare share) => WalletSource(
             sourceMemberId: share.memberId,

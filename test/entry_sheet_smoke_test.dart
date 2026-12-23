@@ -918,6 +918,104 @@ void main() {
     expect(saved!.recordedByMemberId, isNull);
     expect(saved!.initiatedByMemberId, isNull);
   });
+
+  for (final outcome in ['写入失败', '刷新失败', '正常']) {
+    testWidgets('三人两分收入换账户保存 · $outcome', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(420, 930));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final repo = _ReceiptRepository(outcome);
+      final controller = _ReceiptController(repo);
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
+        builder: (context) => TextButton(
+          onPressed: () => EntrySheet.open(Navigator.of(context), controller: controller),
+          child: const Text('打开记账'),
+        ),
+      ))));
+      await tester.tap(find.text('打开记账'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('收入'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '0.02');
+      await tester.tap(find.text('收入归属'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('全体成员').last);
+      await tester.pump();
+      await tester.tap(find.byTooltip('完成，已选 3 人'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('收款账户'));
+      await tester.pumpAndSettle();
+      expect(find.text('备用账户'), findsNothing);
+      await tester.tap(find.text('原账户').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('备用账户').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('完成'));
+      await tester.pumpAndSettle();
+      final save = tester.widget<IconButton>(find.byTooltip('保存')).onPressed!;
+      save();
+      save();
+      await tester.pumpAndSettle();
+      expect(repo.writes, 1);
+      expect(repo.value.accountId, 2);
+      expect(repo.value.fundings.single.amount, .02);
+      expect(repo.value.memberShares.map((s)=>s.amount), [.01, .01, 0]);
+      expect(repo.value.walletSources.map((s)=>s.amount), [.01, .01]);
+      expect(find.textContaining('private-data'), findsNothing);
+      if (outcome == '写入失败') {
+        expect(find.text('未能确认保存结果'), findsOneWidget);
+        await tester.tap(find.text('知道了'));
+        await tester.pumpAndSettle();
+        expect(find.byType(EntrySheet), findsOneWidget);
+        expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text,'0.02');
+        expect(find.textContaining('备用账户'), findsOneWidget);
+        expect(tester.widget<IconButton>(find.byTooltip('保存')).onPressed,isNotNull);
+      } else if (outcome == '刷新失败') {
+        expect(find.text('账目已写入'), findsOneWidget);
+        expect(find.byType(EntrySheet), findsNothing);
+        await tester.tap(find.text('知道了'));
+        await tester.pumpAndSettle();
+        expect(repo.writes,1);
+      } else {
+        expect(find.textContaining('收入已保存'), findsOneWidget);
+        expect(find.textContaining('备用账户'), findsOneWidget);
+        expect(find.byType(EntrySheet), findsNothing);
+      }
+    });
+  }
+}
+
+class _ReceiptRepository extends LedgerRepository {
+  _ReceiptRepository(this.outcome) : super(AppDatabase());
+  final String outcome;
+  int writes = 0;
+  late LedgerEntry value;
+
+  @override
+  Future<LedgerEntry> addEntry(LedgerEntry draft) async {
+    writes++;
+    value = draft;
+    if (outcome == '写入失败') throw const FormatException('private-data');
+    return draft;
+  }
+}
+
+class _ReceiptController extends LedgerController {
+  _ReceiptController(this.repo) : super(repo) {
+    accounts.addAll([
+      LedgerAccount(id: 1, name: '原账户', balance: .01),
+      LedgerAccount(id: 2, name: '备用账户', balance: 10),
+    ]);
+    for (var i = 1; i <= 3; i++) {
+      members.add(LedgerMember(id: i, name: '成员$i', colorValue: 1));
+    }
+  }
+  final _ReceiptRepository repo;
+  @override
+  Future<void> initialize() async {
+    if (repo.outcome == '刷新失败') throw StateError('private-data');
+    entries.add(repo.value);
+  }
 }
 
 class _EntryHarness extends StatelessWidget {

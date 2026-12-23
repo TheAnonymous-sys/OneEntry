@@ -240,19 +240,29 @@ class LedgerController extends ChangeNotifier {
       )
       .fold(0, (double sum, LedgerEntry entry) => sum + entry.amount);
 
-  Future<void> addEntry(LedgerEntry draft) async {
+  // Completion means the transaction committed. A later reload failure must
+  // never lead to submitting this draft a second time.
+  Future<LedgerEntry> commitEntry(LedgerEntry draft, {LedgerEntry? previous}) async {
+    if (previous == null) {
+      return DiagnosticLog.run(
+        DiagnosticEvent.addEntry,
+        () => _repository.addEntry(draft),
+      );
+    }
     await DiagnosticLog.run(
-      DiagnosticEvent.addEntry,
-      () => _repository.addEntry(draft),
+      DiagnosticEvent.updateEntry,
+      () => _repository.updateEntry(previous, draft),
     );
+    return draft;
+  }
+
+  Future<void> addEntry(LedgerEntry draft) async {
+    await commitEntry(draft);
     await initialize();
   }
 
   Future<void> updateEntry(LedgerEntry previous, LedgerEntry next) async {
-    await DiagnosticLog.run(
-      DiagnosticEvent.updateEntry,
-      () => _repository.updateEntry(previous, next),
-    );
+    await commitEntry(next, previous: previous);
     await initialize();
   }
 

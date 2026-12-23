@@ -113,7 +113,7 @@ jobs:
             echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
           fi
 
-      - name: Build a separate release-mode overnight test APK
+      - name: Build a separate release-mode incomesave test APK
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         run: |
           echo "BUILD_MODE=release" >> "$GITHUB_ENV"
@@ -121,10 +121,10 @@ jobs:
           python3 tool/reminder_trace/prepare.py
           flutter pub get --offline
           grep -Fq '.trial_plugins/flutter_local_notifications' .flutter-plugins-dependencies
-          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.overnight"\n            versionNameSuffix = "-overnight-test"' android/app/build.gradle.kts
-          sed -i 's/android:label="一笔"/android:allowBackup="false" android:label="一笔跨天测试"/' android/app/src/main/AndroidManifest.xml
-          grep -Fq 'applicationIdSuffix = ".test.overnight"' android/app/build.gradle.kts
-          grep -Fq 'android:label="一笔跨天测试"' android/app/src/main/AndroidManifest.xml
+          sed -i '/^        release {$/a\            applicationIdSuffix = ".test.incomesave"\n            versionNameSuffix = "-incomesave-test"' android/app/build.gradle.kts
+          sed -i 's/android:label="一笔"/android:allowBackup="false" android:label="一笔入账测试"/' android/app/src/main/AndroidManifest.xml
+          grep -Fq 'applicationIdSuffix = ".test.incomesave"' android/app/build.gradle.kts
+          grep -Fq 'android:label="一笔入账测试"' android/app/src/main/AndroidManifest.xml
 
       - name: Build smaller APKs by CPU architecture
         shell: bash
@@ -138,11 +138,11 @@ jobs:
             mv "$apk" "$(dirname "$apk")/OneEntry-v${APP_VERSION}-${suffix}"
           done
 
-      - name: Upload overnight test build for Android phones
+      - name: Upload incomesave test build for Android phones
         if: github.event_name == 'push' && github.ref == 'refs/heads/codex/flutter-reminders'
         uses: actions/upload-artifact@v4
         with:
-          name: OneEntry-overnight-release-arm64
+          name: OneEntry-incomesave-release-arm64
           path: build/app/outputs/flutter-apk/OneEntry-v*-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 7
