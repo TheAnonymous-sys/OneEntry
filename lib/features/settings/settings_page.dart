@@ -1,12 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'diagnostics_page.dart';
+
 import '../../data/ledger_controller.dart';
 import '../../data/ledger_repository.dart';
 import '../../theme/app_theme.dart';
 import '../categories/categories_page.dart';
+import '../entry/wallet_review_page.dart';
 import '../recurring/recurring_rules_page.dart';
 import '../../services/backup_service.dart';
+import '../../services/diagnostic_log.dart';
 import '../../services/launcher_icon_service.dart';
 import '../../services/notification_service.dart';
 import '../../services/snapshot_service.dart';
@@ -74,6 +78,15 @@ class _DataHealthPageState extends State<_DataHealthPage> {
     body: ListView(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
       children: <Widget>[
+        ListTile(
+          leading: const Icon(Icons.account_balance_wallet_outlined),
+          title: const Text('核对入账荷包'),
+          subtitle: const Text('查看存入成员荷包的收入和相关支出'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _running
+              ? null
+              : () => WalletReviewPage.open(context, widget.controller),
+        ),
         FilledButton.icon(
           onPressed: _running ? null : _run,
           icon: _running
@@ -105,9 +118,13 @@ class _DataHealthPageState extends State<_DataHealthPage> {
                       ? Theme.of(context).colorScheme.primary
                       : AppTheme.expense,
                 ),
-                title: Text(record.reason),
+                title: Text(
+                  record.entityType == 'account'
+                      ? '${widget.controller.accounts.where((a) => a.id.toString() == record.entityId).firstOrNull?.name ?? "历史账户"} · ${record.reason}'
+                      : record.reason,
+                ),
                 subtitle: Text(
-                  '${record.severity == 'fixed' ? '已自动修复' : '需要核对'} · ${record.createdAt.toLocal()}',
+                  '${record.severity == 'fixed' ? '已自动修复' : '检查时需核对'} · ${record.createdAt.toLocal()}',
                 ),
               ),
             ),
@@ -177,7 +194,7 @@ class _SettingsPageState extends State<SettingsPage>
                   children: <Widget>[
                     ListTile(
                       title: const Text('多人金额分配'),
-                      subtitle: const Text('用于多人支出归属或收入归属的账目'),
+                      subtitle: const Text('新账默认使用，编辑时沿用原分配方式'),
                       trailing: Text(
                         widget.controller.splitMode == 'custom'
                             ? '自由填写  ›'
@@ -231,9 +248,9 @@ class _SettingsPageState extends State<SettingsPage>
                       ),
                     ListTile(
                       title: const Text('周期账目管理'),
-                      subtitle: const Text('按天、周、月或年管理重复账目'),
+                      subtitle: const Text('管理重复收支和定期荷包分配'),
                       trailing: Text(
-                        '${widget.controller.recurringRules.length} 笔  ›',
+                        '${widget.controller.recurringRules.length + widget.controller.walletAllowances.length} 笔  ›',
                       ),
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
@@ -386,6 +403,24 @@ class _SettingsPageState extends State<SettingsPage>
                             : '版本 ${_appVersion!.label}',
                       ),
                     ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: DiagnosticLog.active,
+                      builder: (context, active, _) => ListTile(
+                        leading: const Icon(Icons.bug_report_outlined),
+                        title: const Text('诊断日志'),
+                        subtitle: Text(
+                          active ? '正在记录 · 查看或清除' : '已关闭 · 仅在本机临时记录',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => DiagnosticsPage(
+                              buildNumber: _appVersion?.build,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                     ListTile(
                       leading: const Icon(Icons.forum_outlined),
                       title: const Text('一笔反馈交流群'),
@@ -457,7 +492,10 @@ class _SettingsPageState extends State<SettingsPage>
     final AppVersionInfo? current =
         _appVersion ?? await AppInfoService.currentVersion();
     try {
-      final GitHubReleaseInfo latest = await UpdateService.fetchLatest();
+      final GitHubReleaseInfo latest = await DiagnosticLog.run(
+        DiagnosticEvent.update,
+        () => UpdateService.fetchLatest(),
+      );
       if (!mounted) return;
       final bool? newer = current == null
           ? null
@@ -1150,7 +1188,10 @@ class _SettingsPageState extends State<SettingsPage>
   );
 
   Future<void> _showSnapshots() async {
-    List<LedgerSnapshotInfo> snapshots = await SnapshotService.list();
+    List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(
+      DiagnosticEvent.snapshotList,
+      () => SnapshotService.list(),
+    );
     if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
@@ -1159,13 +1200,19 @@ class _SettingsPageState extends State<SettingsPage>
       builder: (BuildContext sheetContext) => StatefulBuilder(
         builder: (BuildContext context, StateSetter update) {
           Future<void> reload() async {
-            snapshots = await SnapshotService.list();
+            snapshots = await DiagnosticLog.run(
+              DiagnosticEvent.snapshotList,
+              () => SnapshotService.list(),
+            );
             if (sheetContext.mounted) update(() {});
             if (mounted) setState(() => _snapshots = snapshots);
           }
 
           Future<void> createSnapshot() async {
-            await SnapshotService.create(widget.controller);
+            await DiagnosticLog.run(
+              DiagnosticEvent.snapshot,
+              () => SnapshotService.create(widget.controller),
+            );
             await reload();
             if (sheetContext.mounted) {
               ScaffoldMessenger.of(
@@ -1195,7 +1242,10 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             );
             if (confirmed != true) return;
-            await SnapshotService.restore(widget.controller, snapshot);
+            await DiagnosticLog.run(
+              DiagnosticEvent.snapshotRestore,
+              () => SnapshotService.restore(widget.controller, snapshot),
+            );
             await NotificationService.scheduleRecurringCheck();
             await reload();
             if (sheetContext.mounted) Navigator.pop(sheetContext);
@@ -1229,7 +1279,10 @@ class _SettingsPageState extends State<SettingsPage>
               ),
             );
             if (confirmed != true) return;
-            await SnapshotService.delete(snapshot);
+            await DiagnosticLog.run(
+              DiagnosticEvent.snapshotDelete,
+              () => SnapshotService.delete(snapshot),
+            );
             await reload();
           }
 
@@ -1343,7 +1396,10 @@ class _SettingsPageState extends State<SettingsPage>
       ),
     );
     if (format == null) return;
-    final bool saved = await BackupService.export(widget.controller, format);
+    final bool saved = await DiagnosticLog.run(
+      DiagnosticEvent.backup,
+      () => BackupService.export(widget.controller, format),
+    );
     if (mounted && saved) {
       ScaffoldMessenger.of(
         context,
@@ -1422,41 +1478,44 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (confirmed != true) return;
     try {
-      final String? message = await BackupService.importBackup(
-        widget.controller,
-        source: source,
-        confirmRestore: (BackupSummary summary) async {
-          if (!mounted) return false;
-          final String time = summary.exportedAt == null
-              ? '未知'
-              : _formatSnapshotTime(summary.exportedAt!.toLocal());
-          final bool? accepted = await showDialog<bool>(
-            context: context,
-            builder: (BuildContext context) => AlertDialog(
-              title: Text(summary.emptyLedger ? '确认用空账本覆盖？' : '确认恢复备份？'),
-              content: Text(
-                '备份时间：$time\n账户：${summary.accounts}\n成员：${summary.members}\n账目：${summary.entries}\n预算：${summary.budgets}'
-                '${summary.emptyLedger ? '\n\n此备份不含账目和预算，将覆盖当前账本。' : ''}',
+      final String? message = await DiagnosticLog.run(
+        DiagnosticEvent.restore,
+        () => BackupService.importBackup(
+          widget.controller,
+          source: source,
+          confirmRestore: (BackupSummary summary) async {
+            if (!mounted) return false;
+            final String time = summary.exportedAt == null
+                ? '未知'
+                : _formatSnapshotTime(summary.exportedAt!.toLocal());
+            final bool? accepted = await showDialog<bool>(
+              context: context,
+              builder: (BuildContext context) => AlertDialog(
+                title: Text(summary.emptyLedger ? '确认用空账本覆盖？' : '确认恢复备份？'),
+                content: Text(
+                  '备份时间：$time\n账户：${summary.accounts}\n成员：${summary.members}\n账目：${summary.entries}\n预算：${summary.budgets}'
+                  '${summary.emptyLedger ? '\n\n此备份不含账目和预算，将覆盖当前账本。' : ''}',
+                ),
+                actions: <Widget>[
+                  TextButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    child: const Text('取消'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context, true),
+                    style: summary.emptyLedger
+                        ? FilledButton.styleFrom(
+                            backgroundColor: AppTheme.expense,
+                          )
+                        : null,
+                    child: const Text('确认恢复'),
+                  ),
+                ],
               ),
-              actions: <Widget>[
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('取消'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  style: summary.emptyLedger
-                      ? FilledButton.styleFrom(
-                          backgroundColor: AppTheme.expense,
-                        )
-                      : null,
-                  child: const Text('确认恢复'),
-                ),
-              ],
-            ),
-          );
-          return accepted == true;
-        },
+            );
+            return accepted == true;
+          },
+        ),
       );
       await NotificationService.scheduleRecurringCheck();
       if (mounted && message != null) {
@@ -1515,7 +1574,10 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (second != true) return;
     try {
-      await SnapshotService.create(widget.controller, reason: 'before_clear');
+      await DiagnosticLog.run(
+        DiagnosticEvent.snapshot,
+        () => SnapshotService.create(widget.controller, reason: 'before_clear'),
+      );
       await _refreshSnapshots();
     } on Object catch (error) {
       if (mounted) {

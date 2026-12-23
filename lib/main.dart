@@ -8,12 +8,14 @@ import 'app.dart';
 import 'data/app_database.dart';
 import 'data/ledger_controller.dart';
 import 'data/ledger_repository.dart';
+import 'services/diagnostic_log.dart';
 import 'services/notification_service.dart';
 import 'services/snapshot_service.dart';
 import 'theme/app_theme.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  DiagnosticLog.installErrorHooks();
   runApp(const OneEntryBootstrap());
 }
 

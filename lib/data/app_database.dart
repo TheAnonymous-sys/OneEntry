@@ -4,7 +4,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
-  static const int schemaVersion = 11;
+  static const int schemaVersion = 13;
   static const String fileName = 'oneentry.db';
 
   AppDatabase({
@@ -46,6 +46,8 @@ class AppDatabase {
         if (version >= 9) await _migrate8To9(db);
         if (version >= 10) await _migrate9To10(db);
         if (version >= 11) await _migrate10To11(db);
+        if (version >= 12) await _migrate11To12(db);
+        if (version >= 13) await _migrate12To13(db);
         if (_seedOnCreate) await _seed(db);
       },
       onUpgrade: (Database db, int oldVersion, int newVersion) async {
@@ -90,6 +92,14 @@ class AppDatabase {
           if (version < 11 && newVersion >= 11) {
             await _migrate10To11(txn);
             version = 11;
+          }
+          if (version < 12 && newVersion >= 12) {
+            await _migrate11To12(txn);
+            version = 12;
+          }
+          if (version < 13 && newVersion >= 13) {
+            await _migrate12To13(txn);
+            version = 13;
           }
           if (version != newVersion) {
             throw StateError(
@@ -882,6 +892,41 @@ class AppDatabase {
       'categories',
       where: 'id = ?',
       whereArgs: <Object?>[fromId],
+    );
+  }
+
+  static Future<void> markLegacyWalletEntries(DatabaseExecutor db) async {
+    await db.rawInsert(
+      '''
+      INSERT OR REPLACE INTO settings(key, value, updated_at)
+      SELECT 'legacy_wallet_through', CAST(id AS TEXT), ?
+      FROM transactions ORDER BY id DESC LIMIT 1
+    ''',
+      [DateTime.now().millisecondsSinceEpoch],
+    );
+  }
+
+  Future<void> _migrate11To12(DatabaseExecutor db) async {
+    await markLegacyWalletEntries(db);
+    await db.execute('''
+      CREATE TABLE wallet_allowances (
+        uuid TEXT PRIMARY KEY NOT NULL,
+        member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        amount_minor INTEGER NOT NULL CHECK(amount_minor > 0),
+        frequency TEXT NOT NULL CHECK(frequency IN ('day','week','month','year')),
+        anchor_date TEXT NOT NULL,
+        next_due TEXT NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+        revision INTEGER NOT NULL DEFAULT 0,
+        last_confirmed TEXT
+      )
+    ''');
+  }
+
+  Future<void> _migrate12To13(DatabaseExecutor db) async {
+    await db.execute(
+      'ALTER TABLE transactions ADD COLUMN custom_split INTEGER '
+      'CHECK(custom_split IN (0, 1))',
     );
   }
 

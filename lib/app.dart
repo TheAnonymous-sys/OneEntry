@@ -12,6 +12,7 @@ import 'features/members/members_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/statistics/statistics_page.dart';
 import 'models/ledger_models.dart';
+import 'services/diagnostic_log.dart';
 import 'services/notification_service.dart';
 import 'theme/app_theme.dart';
 
@@ -24,13 +25,14 @@ class OneEntryApp extends StatefulWidget {
   State<OneEntryApp> createState() => _OneEntryAppState();
 }
 
-class _OneEntryAppState extends State<OneEntryApp> {
+class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<NotificationLaunchAction>? _notificationSubscription;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _notificationSubscription = NotificationService.launchEvents.listen(
       _handleNotificationLaunch,
     );
@@ -46,7 +48,18 @@ class _OneEntryAppState extends State<OneEntryApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      DiagnosticLog.record(DiagnosticEvent.pause);
+    }
+    if (state == AppLifecycleState.resumed) {
+      DiagnosticLog.record(DiagnosticEvent.resume);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notificationSubscription?.cancel();
     widget.controller.dispose();
     super.dispose();
@@ -58,15 +71,15 @@ class _OneEntryAppState extends State<OneEntryApp> {
     );
   }
 
+  bool _adding = false;
+
   Future<void> _addEntry() async {
-    final LedgerEntry? result = await _navigatorKey.currentState!
-        .push<LedgerEntry>(
-          MaterialPageRoute<LedgerEntry>(
-            builder: (_) => EntrySheet(controller: widget.controller),
-          ),
-        );
-    if (result != null) {
-      await _saveNewEntry(result);
+    if (_adding) return;
+    _adding = true;
+    try {
+      await _openEditor();
+    } finally {
+      _adding = false;
     }
   }
 
@@ -93,16 +106,7 @@ class _OneEntryAppState extends State<OneEntryApp> {
 
   Future<void> _editEntry(LedgerEntry entry) async {
     if (entry.type == EntryType.adjustment) return;
-    final LedgerEntry? result = await _navigatorKey.currentState!
-        .push<LedgerEntry>(
-          MaterialPageRoute<LedgerEntry>(
-            builder: (_) =>
-                EntrySheet(controller: widget.controller, initial: entry),
-          ),
-        );
-    if (result != null) {
-      await _saveEditedEntry(entry, result);
-    }
+    await _openEditor(initial: entry);
   }
 
   Future<void> _repeatEntry(LedgerEntry entry) async {
@@ -118,20 +122,14 @@ class _OneEntryAppState extends State<OneEntryApp> {
       toAccountId: entry.toAccountId,
       memberIds: List<int>.from(entry.memberIds),
       memberShares: List<MemberShare>.from(entry.memberShares),
+      customSplit: entry.customSplit,
       fundings: List<EntryFunding>.from(entry.fundings),
       outsideBudget: entry.outsideBudget,
       initiatedByMemberId: entry.initiatedByMemberId,
       visibility: entry.visibility,
       visibleMemberIds: List<int>.from(entry.visibleMemberIds),
     );
-    final LedgerEntry? result = await _navigatorKey.currentState!
-        .push<LedgerEntry>(
-          MaterialPageRoute<LedgerEntry>(
-            builder: (_) =>
-                EntrySheet(controller: widget.controller, draft: draft),
-          ),
-        );
-    if (result != null) await _saveNewEntry(result);
+    await _openEditor(draft: draft);
   }
 
   Future<void> _handleNotificationLaunch(
@@ -146,7 +144,10 @@ class _OneEntryAppState extends State<OneEntryApp> {
       return;
     }
     final List<RecurringRule> rules = widget.controller.recurringRules
-        .where((RecurringRule rule) => rule.id == action.recurringRuleId)
+        .where(
+          (RecurringRule rule) =>
+              rule.enabled && rule.id == action.recurringRuleId,
+        )
         .toList();
     if (rules.isEmpty) return;
     final List<LedgerAccount> accounts = widget.controller.accounts
@@ -167,59 +168,19 @@ class _OneEntryAppState extends State<OneEntryApp> {
       note: rule.name,
       accountId: accountId,
     );
-    final LedgerEntry? result = await _navigatorKey.currentState!
-        .push<LedgerEntry>(
-          MaterialPageRoute<LedgerEntry>(
-            builder: (_) =>
-                EntrySheet(controller: widget.controller, draft: draft),
-          ),
-        );
-    if (result != null) await _saveNewEntry(result);
+    await _openEditor(draft: draft);
   }
 
-  Future<void> _saveNewEntry(LedgerEntry draft) async {
-    LedgerEntry? pending = draft;
-    while (pending != null) {
-      try {
-        await widget.controller.addEntry(pending);
-        await _handleRecurringNotification(pending);
-        return;
-      } on StateError catch (error) {
-        _showEntrySaveError(error);
-        pending = await _navigatorKey.currentState!.push<LedgerEntry>(
-          MaterialPageRoute<LedgerEntry>(
-            builder: (_) =>
-                EntrySheet(controller: widget.controller, draft: pending),
-          ),
-        );
-      }
+  Future<void> _openEditor({LedgerEntry? initial, LedgerEntry? draft}) async {
+    final saved = await EntrySheet.open(
+      _navigatorKey.currentState!,
+      controller: widget.controller,
+      initial: initial,
+      draft: draft,
+    );
+    if (mounted && initial == null && saved != null) {
+      await _handleRecurringNotification(saved);
     }
-  }
-
-  Future<void> _saveEditedEntry(LedgerEntry previous, LedgerEntry draft) async {
-    LedgerEntry? pending = draft;
-    while (pending != null) {
-      try {
-        await widget.controller.updateEntry(previous, pending);
-        return;
-      } on StateError catch (error) {
-        _showEntrySaveError(error);
-        pending = await _navigatorKey.currentState!.push<LedgerEntry>(
-          MaterialPageRoute<LedgerEntry>(
-            builder: (_) =>
-                EntrySheet(controller: widget.controller, initial: pending),
-          ),
-        );
-      }
-    }
-  }
-
-  void _showEntrySaveError(StateError error) {
-    final BuildContext? context = _navigatorKey.currentContext;
-    if (context == null) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('账目未保存：${error.message}，请调整后重试')));
   }
 
   @override

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'diagnostic_log.dart';
+
 enum SpeechRecognitionStatus { idle, listening, processing, result, error }
 
 class SpeechRecognitionEvent {
@@ -31,6 +33,14 @@ class SpeechRecognitionService {
       switch (call.method) {
         case 'speechEvent':
           final String status = '${arguments['status'] ?? ''}';
+          if (status == 'error' || status == 'result') {
+            DiagnosticLog.record(
+              DiagnosticEvent.speech,
+              status == 'error'
+                  ? DiagnosticResult.failed
+                  : DiagnosticResult.completed,
+            );
+          }
           _events.add(
             SpeechRecognitionEvent(
               switch (status) {

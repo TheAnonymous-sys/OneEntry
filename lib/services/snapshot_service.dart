@@ -22,6 +22,7 @@ class LedgerSnapshotInfo {
   String get reasonLabel => switch (reason) {
     'auto' => '自动快照',
     'before_import' => '导入前',
+    'before_wallet_review' => '核对荷包前',
     'before_clear' => '清空前',
     'before_restore' => '恢复前',
     _ => '手动快照',

@@ -15,6 +15,7 @@ on:
     branches:
       - main
       - codex/0.4.0-hotfixes
+      - codex/0.4.2-ledger
 
 permissions:
   contents: write
@@ -116,6 +117,10 @@ jobs:
             echo "BUILD_MODE=debug" >> "$GITHUB_ENV"
           fi
 
+      - name: Require signing for stable distribution
+        if: env.RELEASE_IS_PRERELEASE == 'false'
+        run: test "$BUILD_MODE" = release
+
       - name: Build smaller APKs by CPU architecture
         shell: bash
         run: flutter build apk --${BUILD_MODE} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
@@ -151,16 +156,16 @@ jobs:
 
             # 一笔 OneEntry ${{ env.APP_VERSION }} 更新公告
 
-            ## 提醒与启动
-            - 提前安排未来 7 天的记账提醒，保留备用提醒，修复跨午夜重复提醒和状态误报。
-            - 完成账本初始化后再进入首页，减少启动时短暂显示空数据的情况。
+            ## 记账与分配
+            - 修复多人分摊小额收入时整笔保存失败的问题。自动 AA 的账目改总额后重新均摊，保留手动分配方式。
+            - 收款账户按收入金额预填，保存后显示入账结果。写入失败时保留本页内容，避免连续提交。
+            - 新收入默认存入公共资金，可选跟随收入归属或指定荷包。支持核对旧收入、相关支出和入账去向，确认前预览，修改前创建快照。
+            - 支持定期分配荷包。到期后首页提示，手动确认才划拨。此版本不为荷包分配发送系统通知。
 
-            ## 账户与账目
-            - 账户详情显示每笔交易后的余额。组合付款按本账户实际金额展示，转账标明收支方向。
-            - 归档账户调整余额时保留调整记录，恢复时按新余额计入公共资金。
-            - 优化预算页面及组合付款操作，统一应用内的更新判断。
-
-            更新前建议先导出一份完整备份。
+            ## 诊断与兼容
+            - 新增可选的本机诊断日志，默认关闭，30 分钟自动清空。不记录金额、备注或姓名。
+            - 每日记账及周期收支提醒沿用 0.4.1。本次未解决部分设备的后台提醒延迟。
+            - 更新会升级本机数据库，请先导出完整备份并另存。请覆盖安装，不要卸载旧版。
             如遇异常，欢迎在群内反馈操作步骤、应用版本及截图；请注意遮挡个人账目信息。
 
             Channel: ${{ env.RELEASE_CHANNEL_LABEL }}

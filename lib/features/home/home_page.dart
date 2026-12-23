@@ -7,7 +7,9 @@ import '../../models/ledger_models.dart';
 import '../../theme/app_theme.dart';
 import '../../widgets/swipe_action_tile.dart';
 import '../entry/entry_detail_sheet.dart';
+import '../entry/wallet_review_page.dart';
 import '../entry/entry_sheet.dart' show categoryIconFromKey;
+import '../recurring/recurring_rules_page.dart';
 import 'period_picker_sheet.dart';
 
 class HomePage extends StatefulWidget {
@@ -40,7 +42,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
   final Set<int> _selectedEntryIds = <int>{};
@@ -60,6 +62,7 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scrollController.addListener(_handleScroll);
     _budgetLoading = !widget.controller.initialized;
     if (widget.controller.initialized) {
@@ -69,7 +72,15 @@ class _HomePageState extends State<HomePage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && widget.controller.walletAllowances.isNotEmpty) {
+      setState(() {});
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     _scrollController
       ..removeListener(_handleScroll)
@@ -275,6 +286,42 @@ class _HomePageState extends State<HomePage> {
                               padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                               child: Column(
                                 children: <Widget>[
+                                  if (widget.controller.walletAllowances.any((rule) => rule.pending))
+                                    Card(
+                                      child: ListTile(
+                                        leading: const Icon(Icons.event_repeat_outlined),
+                                        title: const Text('定期荷包分配待确认'),
+                                        subtitle: const Text('查看到期计划，确认后从公共资金划入'),
+                                        trailing: const Icon(Icons.chevron_right),
+                                        onTap: () => Navigator.of(context).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) => RecurringRulesPage(controller: widget.controller),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  if (widget
+                                      .controller
+                                      .legacyWalletIncomes
+                                      .isNotEmpty)
+                                    Card(
+                                      child: ListTile(
+                                        leading: const Icon(
+                                          Icons.account_balance_wallet_outlined,
+                                        ),
+                                        title: Text(
+                                          '有 ${widget.controller.legacyWalletIncomes.length} 笔旧收入存入了成员荷包',
+                                        ),
+                                        subtitle: const Text('点此核对去向，升级未重新分配'),
+                                        trailing: const Icon(
+                                          Icons.chevron_right,
+                                        ),
+                                        onTap: () => WalletReviewPage.open(
+                                          context,
+                                          widget.controller,
+                                        ),
+                                      ),
+                                    ),
                                   _SummaryCard(
                                     income: income,
                                     expense: expense,

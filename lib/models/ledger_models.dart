@@ -30,6 +30,17 @@ class EntryFunding {
   final double amount;
 }
 
+List<MemberShare> equalMemberShares(Iterable<int> memberIds, int totalMinor) {
+  final ids = memberIds.toSet().toList();
+  if (ids.isEmpty) return const [];
+  final base = totalMinor ~/ ids.length;
+  final extra = totalMinor % ids.length;
+  return [
+    for (var i = 0; i < ids.length; i++)
+      MemberShare(memberId: ids[i], amount: (base + (i < extra ? 1 : 0)) / 100),
+  ];
+}
+
 class MemberShare {
   const MemberShare({required this.memberId, required this.amount});
 
@@ -148,6 +159,7 @@ class LedgerEntry {
     required this.accountId,
     this.toAccountId,
     this.memberIds = const <int>[],
+    this.customSplit,
     this.memberShares = const <MemberShare>[],
     this.fundings = const <EntryFunding>[],
     this.outsideBudget = false,
@@ -159,6 +171,8 @@ class LedgerEntry {
     this.recorderIds = const <int>[],
     this.recurring = false,
     this.recurringFrequency = 'month',
+    this.enteredAt,
+    this.entryUuid,
     this.adjustmentDelta = 0,
   });
 
@@ -171,6 +185,8 @@ class LedgerEntry {
   final int accountId;
   final int? toAccountId;
   final List<int> memberIds;
+  // Null for records written before the split mode was stored.
+  final bool? customSplit;
   final List<MemberShare> memberShares;
   final List<EntryFunding> fundings;
   final bool outsideBudget;
@@ -182,7 +198,28 @@ class LedgerEntry {
   final List<int> recorderIds;
   final bool recurring;
   final String recurringFrequency;
+  final DateTime? enteredAt;
+  final String? entryUuid;
   final double adjustmentDelta;
+
+  bool get usesCustomSplit {
+    if (memberShares.isEmpty || memberIds.length < 2) return false;
+    if (customSplit != null) return customSplit!;
+    // Legacy rows are ordered by member ID, not by selection order. Both
+    // distributing spare cents and assigning them to one person were used.
+    final cents = memberShares.map((s) => (s.amount * 100).round()).toList();
+    if (cents.every((c) => c == 0)) return false;
+    final total = (amount * 100).round();
+    if (cents.length != memberIds.length ||
+        cents.reduce((a, b) => a + b) != total) {
+      return true;
+    }
+    final base = total ~/ cents.length;
+    final extra = total % cents.length;
+    final spread = cents.every((c) => c == base || c == base + 1);
+    final pooled = cents.every((c) => c == base || c == base + extra);
+    return !spread && !pooled;
+  }
 
   List<int> get effectiveMemberIds => memberShares.isEmpty
       ? memberIds

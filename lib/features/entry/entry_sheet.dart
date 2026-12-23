@@ -4,18 +4,92 @@ import '../../data/ledger_controller.dart';
 import '../../models/ledger_models.dart';
 import '../../theme/app_theme.dart';
 import '../../utils/amount_expression.dart';
+import 'wallet_review_page.dart';
 
 class EntrySheet extends StatefulWidget {
   const EntrySheet({
     required this.controller,
     this.initial,
     this.draft,
+    this.onCommit,
     super.key,
   });
 
   final LedgerController controller;
   final LedgerEntry? initial;
   final LedgerEntry? draft;
+  final Future<LedgerEntry> Function(LedgerEntry)? onCommit;
+
+  static Future<LedgerEntry?> open(
+    NavigatorState navigator, {
+    required LedgerController controller,
+    LedgerEntry? initial,
+    LedgerEntry? draft,
+  }) async {
+    final saved = await navigator.push<LedgerEntry>(
+      MaterialPageRoute<LedgerEntry>(
+        builder: (_) => EntrySheet(
+          controller: controller,
+          initial: initial,
+          draft: draft,
+          onCommit: (value) => controller.commitEntry(value, previous: initial),
+        ),
+      ),
+    );
+    if (saved == null) return null;
+
+    // Only reload after the transaction has returned. Never retry the write.
+    var refreshed = false;
+    try {
+      await controller.initialize();
+      refreshed = controller.entries.any((e) => e.id == saved.id);
+    } on Object {
+      // The load failure is recorded by the controller when diagnostics are on.
+    }
+    if (!navigator.mounted) return saved;
+    if (!refreshed) {
+      final overlay = navigator.overlay;
+      if (overlay != null) {
+        await showDialog<void>(
+          context: overlay.context,
+          builder: (context) => AlertDialog(
+            title: const Text('账目已写入'),
+            content: const Text('列表刷新失败，请重新打开一笔核对，避免重复记账。'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('知道了'),
+              ),
+            ],
+          ),
+        );
+      }
+      return saved;
+    }
+
+    final date = saved.occurredAt;
+    final label = switch (saved.type) {
+      EntryType.income => '收入',
+      EntryType.expense => '支出',
+      EntryType.transfer => '转账',
+      EntryType.adjustment => '余额调整',
+    };
+    final account = saved.fundings.length > 1
+        ? '多个账户'
+        : controller.accounts
+              .where((a) => a.id == saved.accountId)
+              .firstOrNull
+              ?.name;
+    final message = [
+      '${label}已保存',
+      '${date.month}月${date.day}日',
+      if (account != null && saved.type != EntryType.transfer) account,
+    ].join(' · ');
+    ScaffoldMessenger.of(navigator.context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+    return saved;
+  }
 
   @override
   State<EntrySheet> createState() => _EntrySheetState();
@@ -34,7 +108,9 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   final Set<int> _recorders = <int>{};
   final Map<int, double> _customPayerAmounts = <int, double>{};
   bool _customPayerSplit = false;
+  List<MemberShare> _originalEqualShares = const [];
   bool _manualWalletSource = false;
+  bool _preserveIncomeSources = false;
   int? _manualWalletSourceMemberId;
   bool _showMoreInfo = false;
   bool _keyboardWasVisible = false;
@@ -73,6 +149,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     final LedgerEntry? source = widget.initial ?? widget.draft;
     if (source != null) {
       _type = source.type;
+      _preserveIncomeSources = widget.initial?.type == EntryType.income;
+      _manualWalletSource = _type == EntryType.income;
       _category = source.category;
       _accountId = source.accountId;
       _toAccountId = source.toAccountId;
@@ -90,7 +168,9 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
               ? source.recorderIds
               : <int>[?source.recordedByMemberId],
         );
-      if (source.memberShares.isNotEmpty) {
+      if (!source.usesCustomSplit) {
+        _originalEqualShares = source.memberShares;
+      } else {
         _customPayerSplit = true;
         _customPayerAmounts
           ..clear()
@@ -110,6 +190,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         if (sourceIds.length == 1) {
           _manualWalletSource = true;
           _manualWalletSourceMemberId = sourceIds.single;
+        } else {
+          _manualWalletSource = false;
         }
       }
       _showMoreInfo = _initiatorId != null || _recorders.isNotEmpty;
@@ -190,12 +272,32 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     return null;
   }
 
+  bool _saving = false;
+
   Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await _submit();
+    } finally {
+      if (mounted && ModalRoute.of(context)?.isActive == true) {
+        setState(() => _saving = false);
+      }
+    }
+  }
+
+  Future<void> _submit() async {
     final double? amount = evaluateAmountExpression(_amountController.text);
     if (amount == null || amount <= 0) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('请输入有效的金额或算式')));
+      return;
+    }
+    if ((amount * 100).round() == 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('账目金额至少为 0.01 元')));
       return;
     }
     if (_type == EntryType.transfer &&
@@ -237,35 +339,122 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       payerShares,
     );
     if (walletSources == null || !mounted) return;
-    Navigator.of(context).pop(
-      LedgerEntry(
-        id: widget.initial?.id ?? 0,
-        type: _type,
-        amount: amount,
-        category: _type == EntryType.transfer ? '转账' : _category,
-        occurredAt: _occurredAt,
-        note: _noteController.text.trim(),
-        accountId: _accountId,
-        toAccountId: _type == EntryType.transfer ? _toAccountId : null,
-        memberIds: _type == EntryType.transfer
-            ? const <int>[]
-            : _members.toList(),
-        memberShares: payerShares,
-        fundings: fundings,
-        walletSources: walletSources,
-        outsideBudget: _type == EntryType.expense && _outsideBudget,
-        initiatedByMemberId: _type == EntryType.transfer ? null : _initiatorId,
-        recordedByMemberId: _type == EntryType.transfer
-            ? null
-            : _recorders.firstOrNull,
-        recorderIds: _type == EntryType.transfer
-            ? const <int>[]
-            : _recorders.toList(),
-        visibility: EntryVisibility.all,
-        recurring: _type != EntryType.transfer && _recurring,
-        recurringFrequency: _frequency,
-      ),
+    if (_publicIncome && widget.initial != null) {
+      final previous = widget.controller.entries
+          .where((e) => e.id == widget.initial!.id)
+          .firstOrNull;
+      if (previous != null && previous.type == EntryType.income) {
+        final requiredCents = <int, int>{};
+        for (final part in previous.walletSources) {
+          final id = part.sourceMemberId;
+          if (id != null)
+            requiredCents[id] =
+                (requiredCents[id] ?? 0) + (part.amount * 100).round();
+        }
+        if (requiredCents.entries.any(
+          (item) =>
+              item.value >
+              ((widget.controller.memberWallets[item.key] ?? 0) * 100).round(),
+        )) {
+          final review = await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: const Text('部分收入已从荷包支出或转移'),
+              content: const Text(
+                '当前荷包余额不足以直接转回。可以一起核对原收入和相关支出。确认转回只会修改荷包，本页其他改动不会保存。',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('继续编辑'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: const Text('一起核对'),
+                ),
+              ],
+            ),
+          );
+          if (!mounted || review != true) return;
+          final applied = await WalletReviewPage.open(
+            context,
+            widget.controller,
+            income: previous,
+          );
+          if (mounted && applied == true) Navigator.pop(context);
+          return;
+        }
+      }
+    }
+    final draft = LedgerEntry(
+      id: widget.initial?.id ?? 0,
+      type: _type,
+      amount: amount,
+      category: _type == EntryType.transfer ? '转账' : _category,
+      occurredAt: _occurredAt,
+      note: _noteController.text.trim(),
+      accountId: _accountId,
+      toAccountId: _type == EntryType.transfer ? _toAccountId : null,
+      memberIds: _type == EntryType.transfer
+          ? const <int>[]
+          : _members.toList(),
+      memberShares: payerShares,
+      customSplit:
+          _customPayerSplit &&
+          payerShares.length > 1 &&
+          payerShares.every((s) => _customPayerAmounts[s.memberId] == s.amount),
+      fundings: fundings,
+      walletSources: walletSources,
+      outsideBudget: _type == EntryType.expense && _outsideBudget,
+      initiatedByMemberId: _type == EntryType.transfer ? null : _initiatorId,
+      recordedByMemberId: _type == EntryType.transfer
+          ? null
+          : _recorders.firstOrNull,
+      recorderIds: _type == EntryType.transfer
+          ? const <int>[]
+          : _recorders.toList(),
+      visibility: EntryVisibility.all,
+      recurring: _type != EntryType.transfer && _recurring,
+      recurringFrequency: _frequency,
     );
+    final commit = widget.onCommit;
+    if (commit == null) {
+      Navigator.of(context).pop(draft);
+      return;
+    }
+    final route = ModalRoute.of<LedgerEntry>(context)!;
+    final navigator = Navigator.of(context);
+    late final LedgerEntry saved;
+    try {
+      saved = await commit(draft);
+    } catch (error) {
+      if (!mounted) return;
+      final reason = error is StateError ? error.message : null;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(reason != null ? '账目未保存' : '未能确认保存结果'),
+          content: Text(
+            reason != null
+                ? '$reason。已保留本页填写的内容。'
+                : '已保留本页填写的内容。请先核对账本和账户余额，避免重复记账。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('知道了'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+    if (!mounted || !route.isActive) return;
+    if (route.isCurrent) {
+      navigator.pop(saved);
+    } else {
+      navigator.removeRoute(route, saved);
+    }
   }
 
   @override
@@ -284,250 +473,261 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       memberId: _recorders.length == 1 ? _recorders.first : null,
     );
 
-    return Scaffold(
-      appBar: AppBar(
-        centerTitle: true,
-        title: Text(widget.initial == null ? '记一笔' : '编辑账目'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '保存',
-            onPressed: _save,
-            icon: const Icon(Icons.check_rounded),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.only(
-            left: 14,
-            right: 14,
-            bottom: MediaQuery.viewInsetsOf(context).bottom + 22,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const SizedBox(height: 10),
-              _TypeTabs(selected: _type, onSelected: _changeType),
-              const SizedBox(height: 14),
-              _AmountBox(
-                controller: _amountController,
-                focusNode: _amountFocusNode,
-                category: _type == EntryType.transfer ? '转账' : _category,
-                icon: _type == EntryType.transfer
-                    ? Icons.swap_horiz
-                    : _categoryIconFor(categories),
+    return PopScope<LedgerEntry>(
+      canPop: !_saving,
+      child: AbsorbPointer(
+        absorbing: _saving,
+        child: Scaffold(
+          appBar: AppBar(
+            centerTitle: true,
+            title: Text(widget.initial == null ? '记一笔' : '编辑账目'),
+            actions: <Widget>[
+              IconButton(
+                key: const Key('commit-entry'),
+                tooltip: '保存',
+                onPressed: _saving ? null : _save,
+                icon: _saving
+                    ? const Icon(Icons.hourglass_top_rounded)
+                    : const Icon(Icons.check_rounded),
               ),
-              if (_type != EntryType.transfer) ...<Widget>[
-                _CategoryGrid(
-                  categories: categories,
-                  selected: _category,
-                  onSelected: (String value) {
-                    _dismissKeyboard();
-                    setState(() => _category = value);
-                  },
-                  onAdd: _addCategory,
-                  onLongPress: (LedgerCategory category) =>
-                      _addCategory(category),
-                ),
-                if (widget.controller.multiEnabled)
-                  _PickerField(
-                    title: _type == EntryType.income ? '收入归属' : '支出归属',
-                    value: _memberSummary(members),
-                    helpText: _type == EntryType.income
-                        ? '该笔收入计入哪些成员的收入统计，不代表资金一定进入这些成员的荷包。'
-                        : '该笔消费计入哪些成员的支出统计，不代表由这些成员出资。',
-                    onTap: () => _pickMembers(members),
+              const SizedBox(width: 4),
+            ],
+          ),
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.only(
+                left: 14,
+                right: 14,
+                bottom: MediaQuery.viewInsetsOf(context).bottom + 22,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const SizedBox(height: 10),
+                  _TypeTabs(selected: _type, onSelected: _changeType),
+                  const SizedBox(height: 14),
+                  _AmountBox(
+                    controller: _amountController,
+                    focusNode: _amountFocusNode,
+                    category: _type == EntryType.transfer ? '转账' : _category,
+                    icon: _type == EntryType.transfer
+                        ? Icons.swap_horiz
+                        : _categoryIconFor(categories),
                   ),
-                if (widget.controller.multiEnabled &&
-                    _members.length > 1 &&
-                    (_customPayerSplit ||
-                        widget.controller.splitMode == 'custom'))
-                  _PickerField(
-                    title: _type == EntryType.income ? '归属金额' : '分摊金额',
-                    value: '自由填写',
-                    onTap: () => _editPayerSplit(members),
-                  ),
-                if (_type == EntryType.expense || _type == EntryType.income)
-                  _PickerField(
-                    title: _type == EntryType.expense ? '扣款荷包' : '入账荷包',
-                    value: _walletSourceSummary(members),
-                    helpText: _type == EntryType.expense
-                        ? '用于支付该笔消费的成员荷包或公共资金，会减少对应余额。'
-                        : '该笔收入进入的成员荷包或公共资金，会增加对应余额。',
-                    onTap: () => _pickWalletSourceForEntry(members),
-                  ),
-                _PickerField(
-                  title: _type == EntryType.expense ? '付款账户' : '收款账户',
-                  value: _fundingSummary(accounts, account),
-                  helpText: _type == EntryType.expense
-                      ? '实际从哪个账户扣款。'
-                      : '实际存入哪个账户。',
-                  onTap: () => _editFundings(accounts: accounts),
-                ),
-                if (widget.controller.multiEnabled) ...<Widget>[
-                  _PickerField(
-                    title: '更多信息',
-                    value: _showMoreInfo
-                        ? _moreInfoSummary(members)
-                        : '发起者、记录者（可选）',
-                    onTap: () => setState(() => _showMoreInfo = !_showMoreInfo),
-                    showTapEffect: false,
-                  ),
-                  if (_showMoreInfo)
+                  if (_type != EntryType.transfer) ...<Widget>[
+                    _CategoryGrid(
+                      categories: categories,
+                      selected: _category,
+                      onSelected: (String value) {
+                        _dismissKeyboard();
+                        setState(() => _category = value);
+                      },
+                      onAdd: _addCategory,
+                      onLongPress: (LedgerCategory category) =>
+                          _addCategory(category),
+                    ),
+                    if (widget.controller.multiEnabled)
+                      _PickerField(
+                        title: _type == EntryType.income ? '收入归属' : '支出归属',
+                        value: _memberSummary(members),
+                        helpText: _type == EntryType.income
+                            ? '该笔收入计入哪些成员的收入统计，不代表资金一定进入这些成员的荷包。'
+                            : '该笔消费计入哪些成员的支出统计，不代表由这些成员出资。',
+                        onTap: () => _pickMembers(members),
+                      ),
+                    if (_type == EntryType.expense || _type == EntryType.income)
+                      _PickerField(
+                        title: _type == EntryType.expense ? '扣款荷包' : '入账荷包',
+                        value: _walletSourceSummary(members),
+                        helpText: _type == EntryType.expense
+                            ? '用于支付该笔消费的成员荷包或公共资金，会减少对应余额。'
+                            : '公共资金不向成员分钱。选择跟随收入归属时，按归属金额分配；指定一个荷包时，整笔存入该荷包。',
+                        onTap: () => _pickWalletSourceForEntry(members),
+                      ),
+                    if (_showSplit)
+                      _PickerField(
+                        title: _type == EntryType.income ? '归属金额' : '分摊金额',
+                        value:
+                            _customPayerSplit && _customPayerAmounts.isNotEmpty
+                            ? '自由填写'
+                            : '均分 · 可自由填写',
+                        onTap: () => _editPayerSplit(members),
+                      ),
                     _PickerField(
-                      title: '发起者',
-                      value: _initiatorSummary(members),
+                      title: _type == EntryType.expense ? '付款账户' : '收款账户',
+                      value: _fundingSummary(accounts, account),
                       helpText: _type == EntryType.expense
-                          ? '谁发起了该笔消费，不影响余额和收支统计。'
-                          : '谁发起或促成了该笔收入，不影响余额和收支统计。',
-                      onTap: () => _pickInitiator(members),
+                          ? '实际从哪个账户扣款。'
+                          : '实际存入哪个账户。',
+                      onTap: () => _editFundings(accounts: accounts),
                     ),
-                  if (_showMoreInfo)
+                    if (widget.controller.multiEnabled) ...<Widget>[
+                      _PickerField(
+                        title: '更多信息',
+                        value: _showMoreInfo
+                            ? _moreInfoSummary(members)
+                            : '发起者、记录者（可选）',
+                        onTap: () =>
+                            setState(() => _showMoreInfo = !_showMoreInfo),
+                        showTapEffect: false,
+                      ),
+                      if (_showMoreInfo)
+                        _PickerField(
+                          title: '发起者',
+                          value: _initiatorSummary(members),
+                          helpText: _type == EntryType.expense
+                              ? '谁发起了该笔消费，不影响余额和收支统计。'
+                              : '谁发起或促成了该笔收入，不影响余额和收支统计。',
+                          onTap: () => _pickInitiator(members),
+                        ),
+                      if (_showMoreInfo)
+                        _PickerField(
+                          title: '记录者',
+                          value: _recorderSummary(members),
+                          helpText: '谁录入了这笔账，不影响余额和收支统计。',
+                          onTap: () => _pickRecorders(members),
+                        ),
+                    ],
+                  ] else ...<Widget>[
                     _PickerField(
-                      title: '记录者',
-                      value: _recorderSummary(members),
-                      helpText: '谁录入了这笔账，不影响余额和收支统计。',
-                      onTap: () => _pickRecorders(members),
-                    ),
-                ],
-              ] else ...<Widget>[
-                _PickerField(
-                  title: '转出账户',
-                  value: account?.name ?? '请选择',
-                  onTap: () => _pickAccount(
-                    title: '选择转出账户',
-                    accounts: accounts,
-                    selectedId: _accountId,
-                    excludedId: _toAccountId,
-                    onSelected: (int id) => setState(() => _accountId = id),
-                  ),
-                ),
-                _PickerField(
-                  title: '转入账户',
-                  value: toAccount?.name ?? '请选择',
-                  onTap: () => _pickAccount(
-                    title: '选择转入账户',
-                    accounts: accounts,
-                    selectedId: _toAccountId,
-                    excludedId: _accountId,
-                    onSelected: (int id) => setState(() => _toAccountId = id),
-                  ),
-                ),
-              ],
-              Container(
-                margin: const EdgeInsets.only(top: 10),
-                decoration: BoxDecoration(
-                  color: surface,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  children: <Widget>[
-                    InkWell(
-                      onTap: _pickDateTime,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 16,
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            const Text('时间'),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                _formatDateTime(_occurredAt),
-                                maxLines: 2,
-                                textAlign: TextAlign.right,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                      title: '转出账户',
+                      value: account?.name ?? '请选择',
+                      onTap: () => _pickAccount(
+                        title: '选择转出账户',
+                        accounts: accounts,
+                        selectedId: _accountId,
+                        excludedId: _toAccountId,
+                        onSelected: (int id) => setState(() => _accountId = id),
                       ),
                     ),
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: TextField(
-                        controller: _noteController,
-                        decoration: const InputDecoration(
-                          labelText: '备注',
-                          hintText: '写点什么…',
-                          border: InputBorder.none,
-                        ),
+                    _PickerField(
+                      title: '转入账户',
+                      value: toAccount?.name ?? '请选择',
+                      onTap: () => _pickAccount(
+                        title: '选择转入账户',
+                        accounts: accounts,
+                        selectedId: _toAccountId,
+                        excludedId: _accountId,
+                        onSelected: (int id) =>
+                            setState(() => _toAccountId = id),
                       ),
                     ),
                   ],
-                ),
-              ),
-              if (_type != EntryType.transfer)
-                Container(
-                  margin: const EdgeInsets.only(top: 10),
-                  decoration: BoxDecoration(
-                    color: surface,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    children: <Widget>[
-                      if (_type == EntryType.expense) ...<Widget>[
-                        SwitchListTile(
-                          title: const Text('预算外花销'),
-                          subtitle: const Text('计入本月总支出，但不占用预算额度'),
-                          value: _outsideBudget,
-                          onChanged: (bool value) =>
-                              setState(() => _outsideBudget = value),
-                        ),
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                      ],
-                      SwitchListTile(
-                        title: const Text('设为周期账目'),
-                        subtitle: const Text('到期时提醒手动确认记账'),
-                        value: _recurring,
-                        onChanged: (bool value) =>
-                            setState(() => _recurring = value),
-                      ),
-                      if (_recurring) ...<Widget>[
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                        ListTile(
-                          title: const Text('重复周期'),
-                          trailing: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              value: _frequency,
-                              items: const <DropdownMenuItem<String>>[
-                                DropdownMenuItem(
-                                  value: 'year',
-                                  child: Text('每年'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'month',
-                                  child: Text('每月'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'week',
-                                  child: Text('每周'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'day',
-                                  child: Text('每天'),
+                  Container(
+                    margin: const EdgeInsets.only(top: 10),
+                    decoration: BoxDecoration(
+                      color: surface,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      children: <Widget>[
+                        InkWell(
+                          onTap: _pickDateTime,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 16,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                const Text('时间'),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    _formatDateTime(_occurredAt),
+                                    maxLines: 2,
+                                    textAlign: TextAlign.right,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ),
                               ],
-                              onChanged: (String? value) => setState(
-                                () => _frequency = value ?? _frequency,
-                              ),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1, indent: 16, endIndent: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: TextField(
+                            controller: _noteController,
+                            decoration: const InputDecoration(
+                              labelText: '备注',
+                              hintText: '写点什么…',
+                              border: InputBorder.none,
                             ),
                           ),
                         ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-            ],
+                  if (_type != EntryType.transfer)
+                    Container(
+                      margin: const EdgeInsets.only(top: 10),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        children: <Widget>[
+                          if (_type == EntryType.expense) ...<Widget>[
+                            SwitchListTile(
+                              title: const Text('预算外花销'),
+                              subtitle: const Text('计入本月总支出，但不占用预算额度'),
+                              value: _outsideBudget,
+                              onChanged: (bool value) =>
+                                  setState(() => _outsideBudget = value),
+                            ),
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                          ],
+                          SwitchListTile(
+                            title: const Text('设为周期账目'),
+                            subtitle: const Text('到期时提醒手动确认记账'),
+                            value: _recurring,
+                            onChanged: (bool value) =>
+                                setState(() => _recurring = value),
+                          ),
+                          if (_recurring) ...<Widget>[
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                            ListTile(
+                              title: const Text('重复周期'),
+                              trailing: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: _frequency,
+                                  items: const <DropdownMenuItem<String>>[
+                                    DropdownMenuItem(
+                                      value: 'year',
+                                      child: Text('每年'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'month',
+                                      child: Text('每月'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'week',
+                                      child: Text('每周'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'day',
+                                      child: Text('每天'),
+                                    ),
+                                  ],
+                                  onChanged: (String? value) => setState(
+                                    () => _frequency = value ?? _frequency,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
@@ -558,6 +758,20 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     if (result != null) onSelected(result);
   }
 
+  bool get _publicIncome =>
+      _type == EntryType.income &&
+      _manualWalletSource &&
+      _manualWalletSourceMemberId == null;
+
+  bool get _showSplit =>
+      widget.controller.multiEnabled &&
+      _members.length > 1 &&
+      !_publicIncome &&
+      (_type == EntryType.income ||
+          widget.initial != null ||
+          _customPayerSplit ||
+          widget.controller.splitMode == 'custom');
+
   Future<void> _pickMembers(List<LedgerMember> members) async {
     _dismissKeyboard();
     final Set<int>? result = await showModalBottomSheet<Set<int>>(
@@ -575,14 +789,18 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     if (result == null) return;
     setState(() {
       if (!_members.containsAll(result) || !result.containsAll(_members)) {
-        _customPayerSplit = widget.controller.splitMode == 'custom';
+        _preserveIncomeSources = false;
+        _customPayerSplit = false;
+        _originalEqualShares = const [];
         _customPayerAmounts.clear();
       }
       _members
         ..clear()
         ..addAll(result);
     });
-    if (result.length > 1 && widget.controller.splitMode == 'custom') {
+    if (_type == EntryType.expense &&
+        _showSplit &&
+        widget.controller.splitMode == 'custom') {
       await _editPayerSplit(members);
     }
   }
@@ -606,11 +824,18 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
             members: members
                 .where((LedgerMember member) => _members.contains(member.id))
                 .toList(),
-            initial: _customPayerAmounts,
+            initial: _customPayerSplit
+                ? _customPayerAmounts
+                : {
+                    for (final share in _memberSharesForSave(amount))
+                      share.memberId: share.amount,
+                  },
           ),
         );
     if (!mounted || result == null) return;
     setState(() {
+      _preserveIncomeSources = false;
+      _originalEqualShares = const [];
       _customPayerSplit = result.custom;
       _customPayerAmounts
         ..clear()
@@ -698,7 +923,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     if (_type == EntryType.income) {
       if (_members.isEmpty) return '自动 · 公共资金';
       if (_members.length == 1) return '自动 · ${sourceName(_members.first)}';
-      return '自动 · 按收入归属分配';
+      return '按收入归属分配';
     }
     if (_members.isEmpty) return '自动 · 公共资金';
     if (_members.length > 1) {
@@ -730,6 +955,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         );
     if (!mounted || result == null) return;
     setState(() {
+      _preserveIncomeSources = false;
       _manualWalletSource = !result.automatic;
       _manualWalletSourceMemberId = result.memberId;
     });
@@ -774,7 +1000,36 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     return List<EntryFunding>.from(_fundings);
   }
 
+  // updateEntry reverses the original expense before applying its replacement.
+  // Mirror that for validation only. A repeated entry (draft) gets no credit.
+  double _availableAccount(LedgerAccount account) {
+    var available = account.availableToSpend;
+    final original = widget.initial;
+    if (original != null && original.type == EntryType.expense) {
+      for (final part in original.fundings) {
+        if (part.accountId == account.id) available += part.amount;
+      }
+    }
+    return available;
+  }
+
+  double _availableWallet(int? id) {
+    double available = id == null
+        ? widget.controller.commonFund
+        : widget.controller.memberWallets[id] ?? 0;
+    final original = widget.initial;
+    if (original != null && original.type == EntryType.expense) {
+      for (final part in original.walletSources) {
+        if (part.sourceMemberId == id) available += part.amount;
+      }
+    }
+    return available;
+  }
+
   List<EntryFunding> _suggestFundings(double amount) {
+    if (_type == EntryType.income) {
+      return [EntryFunding(accountId: _accountId, amount: amount)];
+    }
     final List<LedgerAccount> active = widget.controller.accounts
         .where(
           (LedgerAccount account) =>
@@ -791,7 +1046,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     int remaining = (amount * 100).round();
     final List<EntryFunding> result = <EntryFunding>[];
     for (final LedgerAccount account in active) {
-      final int available = (account.availableToSpend * 100).round().clamp(
+      final int available = (_availableAccount(account) * 100).round().clamp(
         0,
         remaining,
       );
@@ -820,22 +1075,24 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         0,
         (int sum, MemberShare share) => sum + (share.amount * 100).round(),
       );
-      if (customTotal != totalMinor) {
+      if (customTotal == totalMinor) return custom;
+      // A hidden editor must never prevent changing the amount of pooled income.
+      if (!_publicIncome && _members.length > 1) {
         throw StateError(
           _type == EntryType.income ? '自定义归属金额合计必须等于账目金额' : '自定义分摊金额合计必须等于账目金额',
         );
       }
-      return custom;
     }
-    int assigned = 0;
-    final List<int> ids = _members.toList();
-    return ids.map((int memberId) {
-      final int share = memberId == ids.last
-          ? totalMinor - assigned
-          : totalMinor ~/ ids.length;
-      assigned += share;
-      return MemberShare(memberId: memberId, amount: share / 100);
-    }).toList();
+    // Changing only a note must not move spare cents to a different member.
+    if (_originalEqualShares.isNotEmpty &&
+        _originalEqualShares.fold<int>(
+              0,
+              (sum, share) => sum + (share.amount * 100).round(),
+            ) ==
+            totalMinor) {
+      return _originalEqualShares;
+    }
+    return equalMemberShares(_members, totalMinor);
   }
 
   Future<List<WalletSource>?> _walletSourcesForSave(
@@ -845,11 +1102,16 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     if (_type == EntryType.transfer || _type == EntryType.adjustment) {
       return const <WalletSource>[];
     }
+    if (_type == EntryType.income && _preserveIncomeSources) {
+      final original = widget.initial!;
+      if ((original.amount * 100).round() == (amount * 100).round() &&
+          original.walletSources.isNotEmpty) {
+        return original.walletSources;
+      }
+    }
     if (_manualWalletSource) {
       if (_type == EntryType.expense) {
-        final double available = _manualWalletSourceMemberId == null
-            ? widget.controller.commonFund
-            : widget.controller.memberWallets[_manualWalletSourceMemberId] ?? 0;
+        final double available = _availableWallet(_manualWalletSourceMemberId);
         if (available + .004 < amount) {
           final String source = _manualWalletSourceMemberId == null
               ? '公共资金'
@@ -869,6 +1131,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         ];
       }
       return payerShares
+          .where((share) => share.amount > 0)
           .map(
             (MemberShare share) => WalletSource(
               sourceMemberId: _manualWalletSourceMemberId,
@@ -882,6 +1145,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       if (payerShares.isEmpty)
         return <WalletSource>[WalletSource(amount: amount)];
       return payerShares
+          .where((share) => share.amount > 0)
           .map(
             (MemberShare share) => WalletSource(
               sourceMemberId: share.memberId,
@@ -892,7 +1156,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           .toList();
     }
     if (payerShares.isEmpty) {
-      if (widget.controller.commonFund + .004 < amount) {
+      if (_availableWallet(null) + .004 < amount) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(const SnackBar(content: Text('公共资金不足，请更换扣款荷包')));
@@ -947,10 +1211,9 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           used: used,
         );
         if (choice == null || !mounted) return null;
-        final double available = choice.sourceMemberId == null
-            ? widget.controller.commonFund - (used[null] ?? 0)
-            : (widget.controller.memberWallets[choice.sourceMemberId] ?? 0) -
-                  (used[choice.sourceMemberId] ?? 0);
+        final double available =
+            _availableWallet(choice.sourceMemberId) -
+            (used[choice.sourceMemberId] ?? 0);
         final double take = remaining < available ? remaining : available;
         if (take <= .004) return null;
         result.add(
@@ -979,9 +1242,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     required List<WalletSource> result,
   }) {
     if (requested <= .004) return 0;
-    final double balance = sourceMemberId == null
-        ? widget.controller.commonFund
-        : widget.controller.memberWallets[sourceMemberId] ?? 0;
+    final double balance = _availableWallet(sourceMemberId);
     final double available = balance - (used[sourceMemberId] ?? 0);
     final double take = requested < available ? requested : available;
     if (take <= .004) return requested;
@@ -1010,8 +1271,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         .toList();
     final String payerName = _memberName(members, payerId);
     final List<_WalletSourceChoice> choices = <_WalletSourceChoice>[];
-    final double commonAvailable =
-        widget.controller.commonFund - (used[null] ?? 0);
+    final double commonAvailable = _availableWallet(null) - (used[null] ?? 0);
     if (commonAvailable > .004) {
       choices.add(
         _WalletSourceChoice(label: '公共资金', available: commonAvailable),
@@ -1020,8 +1280,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
     for (final LedgerMember member in members) {
       if (member.id == payerId) continue;
       final double available =
-          (widget.controller.memberWallets[member.id] ?? 0) -
-          (used[member.id] ?? 0);
+          _availableWallet(member.id) - (used[member.id] ?? 0);
       if (available <= .004) continue;
       choices.add(
         _WalletSourceChoice(
@@ -1092,7 +1351,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           .firstOrNull;
       if (account == null || account.archived) return '所选账户不可用';
       if (account.kind == AccountKind.loan) return '贷款账户不能直接用于支付';
-      final double available = account.availableToSpend;
+      final double available = _availableAccount(account);
       if (item.value - available > .004) {
         return '所选账户资金不足，请调整账户或使用组合付款';
       }
@@ -1168,9 +1427,11 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   void _changeType(EntryType value) {
     setState(() {
       if (_type != value) {
-        _manualWalletSource = false;
+        _preserveIncomeSources = false;
+        _manualWalletSource = value == EntryType.income;
         _manualWalletSourceMemberId = null;
       }
+      if (_type != value) _fundings.clear();
       _type = value;
       if (_type == EntryType.transfer) {
         _recurring = false;
@@ -1885,16 +2146,16 @@ class _PayerSplitSheet extends StatefulWidget {
 }
 
 class _PayerSplitSheetState extends State<_PayerSplitSheet> {
+  bool _edited = false;
   final Map<int, TextEditingController> _inputs =
       <int, TextEditingController>{};
 
   @override
   void initState() {
     super.initState();
-    final double equal = widget.total / widget.members.length;
     for (final LedgerMember member in widget.members) {
       _inputs[member.id] = TextEditingController(
-        text: (widget.initial[member.id] ?? equal).toStringAsFixed(2),
+        text: (widget.initial[member.id] ?? 0).toStringAsFixed(2),
       );
     }
   }
@@ -1914,7 +2175,15 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
       (double sum, TextEditingController input) =>
           sum + (double.tryParse(input.text) ?? 0),
     );
-    final bool complete = (total - widget.total).abs() < .005;
+    final bool complete =
+        (total - widget.total).abs() < .005 &&
+        _inputs.values.every((input) {
+          final value = double.tryParse(input.text);
+          return value != null &&
+              value.isFinite &&
+              value >= 0 &&
+              (value * 100 - (value * 100).round()).abs() < .000001;
+        });
     return FractionallySizedBox(
       heightFactor: .72,
       child: Column(
@@ -1923,9 +2192,10 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
             height: 56,
             child: Row(
               children: <Widget>[
-                TextButton(
+                IconButton(
+                  tooltip: '关闭',
                   onPressed: () => Navigator.pop(context),
-                  child: const Text('取消'),
+                  icon: const Icon(Icons.close),
                 ),
                 Expanded(
                   child: Text(
@@ -1939,21 +2209,34 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                   onPressed: complete
                       ? () => Navigator.pop(
                           context,
-                          _PayerSplitResult(
-                            custom: true,
-                            amounts: <int, double>{
-                              for (final MapEntry<int, TextEditingController>
-                                  item
-                                  in _inputs.entries)
-                                item.key: double.tryParse(item.value.text) ?? 0,
-                            },
-                          ),
+                          !_edited
+                              ? null
+                              : _PayerSplitResult(
+                                  custom: true,
+                                  amounts: <int, double>{
+                                    for (final MapEntry<
+                                          int,
+                                          TextEditingController
+                                        >
+                                        item
+                                        in _inputs.entries)
+                                      item.key:
+                                          double.tryParse(item.value.text) ?? 0,
+                                  },
+                                ),
                         )
                       : null,
                   icon: const Icon(Icons.check),
                 ),
               ],
             ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(
+              context,
+              const _PayerSplitResult(custom: false, amounts: {}),
+            ),
+            child: const Text('改为自动均分'),
           ),
           const Padding(
             padding: EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -1977,7 +2260,7 @@ class _PayerSplitSheetState extends State<_PayerSplitSheet> {
                       labelText: member.name,
                       prefixText: '¥ ',
                     ),
-                    onChanged: (_) => setState(() {}),
+                    onChanged: (_) => setState(() => _edited = true),
                   ),
                 );
               }).toList(),
