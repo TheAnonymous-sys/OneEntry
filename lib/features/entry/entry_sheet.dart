@@ -483,13 +483,11 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
             title: Text(widget.initial == null ? '记一笔' : '编辑账目'),
             actions: <Widget>[
               IconButton(
+                key: const Key('commit-entry'),
                 tooltip: '保存',
                 onPressed: _saving ? null : _save,
                 icon: _saving
-                    ? const SizedBox.square(
-                        dimension: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
+                    ? const Icon(Icons.hourglass_top_rounded)
                     : const Icon(Icons.check_rounded),
               ),
               const SizedBox(width: 4),

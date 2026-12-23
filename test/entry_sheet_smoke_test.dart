@@ -961,7 +961,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('完成'));
       await tester.pumpAndSettle();
-      final save = tester.widget<IconButton>(find.byTooltip('保存')).onPressed!;
+      final button = find.byKey(const Key('commit-entry'));
+      final save = tester.widget<IconButton>(button).onPressed!;
       save();
       save();
       await tester.pumpAndSettle();
@@ -984,10 +985,7 @@ void main() {
           '0.02',
         );
         expect(find.textContaining('备用账户'), findsOneWidget);
-        expect(
-          tester.widget<IconButton>(find.byTooltip('保存')).onPressed,
-          isNotNull,
-        );
+        expect(tester.widget<IconButton>(button).onPressed, isNotNull);
       } else if (outcome == '刷新失败') {
         expect(find.text('账目已写入'), findsOneWidget);
         expect(find.byType(EntrySheet), findsNothing);
