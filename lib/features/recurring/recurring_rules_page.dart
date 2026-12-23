@@ -78,11 +78,7 @@ class RecurringRulesPage extends StatelessWidget {
               children: <Widget>[
                 _allowanceButton(context),
                 for (final rule in controller.walletAllowances)
-                  _AllowanceTile(
-                    rule,
-                    controller,
-                    key: ValueKey(rule.uuid),
-                  ),
+                  _AllowanceTile(rule, controller, key: ValueKey(rule.uuid)),
                 if (controller.recurringRules.isNotEmpty)
                   const Padding(
                     padding: EdgeInsets.fromLTRB(4, 0, 4, 8),

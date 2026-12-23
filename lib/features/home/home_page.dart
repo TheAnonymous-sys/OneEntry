@@ -73,7 +73,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && widget.controller.walletAllowances.isNotEmpty) {
+    if (state == AppLifecycleState.resumed &&
+        widget.controller.walletAllowances.isNotEmpty) {
       setState(() {});
     }
   }
@@ -286,16 +287,26 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                               padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
                               child: Column(
                                 children: <Widget>[
-                                  if (widget.controller.walletAllowances.any((rule) => rule.pending))
+                                  if (widget.controller.walletAllowances.any(
+                                    (rule) => rule.pending,
+                                  ))
                                     Card(
                                       child: ListTile(
-                                        leading: const Icon(Icons.event_repeat_outlined),
+                                        leading: const Icon(
+                                          Icons.event_repeat_outlined,
+                                        ),
                                         title: const Text('定期荷包分配待确认'),
-                                        subtitle: const Text('查看到期计划，确认后从公共资金划入'),
-                                        trailing: const Icon(Icons.chevron_right),
+                                        subtitle: const Text(
+                                          '查看到期计划，确认后从公共资金划入',
+                                        ),
+                                        trailing: const Icon(
+                                          Icons.chevron_right,
+                                        ),
                                         onTap: () => Navigator.of(context).push(
                                           MaterialPageRoute<void>(
-                                            builder: (_) => RecurringRulesPage(controller: widget.controller),
+                                            builder: (_) => RecurringRulesPage(
+                                              controller: widget.controller,
+                                            ),
                                           ),
                                         ),
                                       ),
