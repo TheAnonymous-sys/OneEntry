@@ -71,6 +71,9 @@ void main() {
       320,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('一笔反馈交流群'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('一笔反馈交流群'));
     await tester.pumpAndSettle();
 
