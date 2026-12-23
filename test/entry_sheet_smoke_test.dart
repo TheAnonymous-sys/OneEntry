@@ -926,12 +926,21 @@ void main() {
       final repo = _ReceiptRepository(outcome);
       final controller = _ReceiptController(repo);
       addTearDown(controller.dispose);
-      await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(
-        builder: (context) => TextButton(
-          onPressed: () => EntrySheet.open(Navigator.of(context), controller: controller),
-          child: const Text('打开记账'),
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => EntrySheet.open(
+                  Navigator.of(context),
+                  controller: controller,
+                ),
+                child: const Text('打开记账'),
+              ),
+            ),
+          ),
         ),
-      ))));
+      );
       await tester.tap(find.text('打开记账'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('收入'));
@@ -959,23 +968,32 @@ void main() {
       expect(repo.writes, 1);
       expect(repo.value.accountId, 2);
       expect(repo.value.fundings.single.amount, .02);
-      expect(repo.value.memberShares.map((s)=>s.amount), [.01, .01, 0]);
-      expect(repo.value.walletSources.map((s)=>s.amount), [.01, .01]);
+      expect(repo.value.memberShares.map((s) => s.amount), [.01, .01, 0]);
+      expect(repo.value.walletSources.map((s) => s.amount), [.01, .01]);
       expect(find.textContaining('private-data'), findsNothing);
       if (outcome == '写入失败') {
         expect(find.text('未能确认保存结果'), findsOneWidget);
         await tester.tap(find.text('知道了'));
         await tester.pumpAndSettle();
         expect(find.byType(EntrySheet), findsOneWidget);
-        expect(tester.widget<TextField>(find.byType(TextField).first).controller!.text,'0.02');
+        expect(
+          tester
+              .widget<TextField>(find.byType(TextField).first)
+              .controller!
+              .text,
+          '0.02',
+        );
         expect(find.textContaining('备用账户'), findsOneWidget);
-        expect(tester.widget<IconButton>(find.byTooltip('保存')).onPressed,isNotNull);
+        expect(
+          tester.widget<IconButton>(find.byTooltip('保存')).onPressed,
+          isNotNull,
+        );
       } else if (outcome == '刷新失败') {
         expect(find.text('账目已写入'), findsOneWidget);
         expect(find.byType(EntrySheet), findsNothing);
         await tester.tap(find.text('知道了'));
         await tester.pumpAndSettle();
-        expect(repo.writes,1);
+        expect(repo.writes, 1);
       } else {
         expect(find.textContaining('收入已保存'), findsOneWidget);
         expect(find.textContaining('备用账户'), findsOneWidget);

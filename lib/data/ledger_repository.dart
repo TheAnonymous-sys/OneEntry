@@ -3652,7 +3652,9 @@ class LedgerRepository {
         throw StateError('荷包金额不能为负数');
       }
       // Zero shares still identify participants, but never move any money.
-      return entry.walletSources.where((source) => _minor(source.amount) > 0).toList();
+      return entry.walletSources
+          .where((source) => _minor(source.amount) > 0)
+          .toList();
     }
     if (memberShares.isEmpty) {
       return <WalletSource>[WalletSource(amount: entry.amount)];

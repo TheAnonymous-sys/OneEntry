@@ -56,7 +56,10 @@ class EntrySheet extends StatefulWidget {
             title: const Text('账目已写入'),
             content: const Text('列表刷新失败，请重新打开一笔核对，避免重复记账。'),
             actions: [
-              TextButton(onPressed: () => Navigator.pop(context), child: const Text('知道了')),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('知道了'),
+              ),
             ],
           ),
         );
@@ -73,7 +76,10 @@ class EntrySheet extends StatefulWidget {
     };
     final account = saved.fundings.length > 1
         ? '多个账户'
-        : controller.accounts.where((a) => a.id == saved.accountId).firstOrNull?.name;
+        : controller.accounts
+              .where((a) => a.id == saved.accountId)
+              .firstOrNull
+              ?.name;
     final message = [
       '${label}已保存',
       '${date.month}月${date.day}日',
@@ -289,9 +295,9 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       return;
     }
     if ((amount * 100).round() == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('账目金额至少为 0.01 元')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('账目金额至少为 0.01 元')));
       return;
     }
     if (_type == EntryType.transfer &&
@@ -381,37 +387,35 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       }
     }
     final draft = LedgerEntry(
-        id: widget.initial?.id ?? 0,
-        type: _type,
-        amount: amount,
-        category: _type == EntryType.transfer ? '转账' : _category,
-        occurredAt: _occurredAt,
-        note: _noteController.text.trim(),
-        accountId: _accountId,
-        toAccountId: _type == EntryType.transfer ? _toAccountId : null,
-        memberIds: _type == EntryType.transfer
-            ? const <int>[]
-            : _members.toList(),
-        memberShares: payerShares,
-        customSplit:
-            _customPayerSplit &&
-            payerShares.length > 1 &&
-            payerShares.every(
-              (s) => _customPayerAmounts[s.memberId] == s.amount,
-            ),
-        fundings: fundings,
-        walletSources: walletSources,
-        outsideBudget: _type == EntryType.expense && _outsideBudget,
-        initiatedByMemberId: _type == EntryType.transfer ? null : _initiatorId,
-        recordedByMemberId: _type == EntryType.transfer
-            ? null
-            : _recorders.firstOrNull,
-        recorderIds: _type == EntryType.transfer
-            ? const <int>[]
-            : _recorders.toList(),
-        visibility: EntryVisibility.all,
-        recurring: _type != EntryType.transfer && _recurring,
-        recurringFrequency: _frequency,
+      id: widget.initial?.id ?? 0,
+      type: _type,
+      amount: amount,
+      category: _type == EntryType.transfer ? '转账' : _category,
+      occurredAt: _occurredAt,
+      note: _noteController.text.trim(),
+      accountId: _accountId,
+      toAccountId: _type == EntryType.transfer ? _toAccountId : null,
+      memberIds: _type == EntryType.transfer
+          ? const <int>[]
+          : _members.toList(),
+      memberShares: payerShares,
+      customSplit:
+          _customPayerSplit &&
+          payerShares.length > 1 &&
+          payerShares.every((s) => _customPayerAmounts[s.memberId] == s.amount),
+      fundings: fundings,
+      walletSources: walletSources,
+      outsideBudget: _type == EntryType.expense && _outsideBudget,
+      initiatedByMemberId: _type == EntryType.transfer ? null : _initiatorId,
+      recordedByMemberId: _type == EntryType.transfer
+          ? null
+          : _recorders.firstOrNull,
+      recorderIds: _type == EntryType.transfer
+          ? const <int>[]
+          : _recorders.toList(),
+      visibility: EntryVisibility.all,
+      recurring: _type != EntryType.transfer && _recurring,
+      recurringFrequency: _frequency,
     );
     final commit = widget.onCommit;
     if (commit == null) {
@@ -430,11 +434,16 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(reason != null ? '账目未保存' : '未能确认保存结果'),
-          content: Text(reason != null
-              ? '$reason。已保留本页填写的内容。'
-              : '已保留本页填写的内容。请先核对账本和账户余额，避免重复记账。'),
+          content: Text(
+            reason != null
+                ? '$reason。已保留本页填写的内容。'
+                : '已保留本页填写的内容。请先核对账本和账户余额，避免重复记账。',
+          ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(context), child: const Text('知道了')),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('知道了'),
+            ),
           ],
         ),
       );
@@ -469,254 +478,262 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
       child: AbsorbPointer(
         absorbing: _saving,
         child: Scaffold(
-      appBar: AppBar(
-        centerTitle: true,
-        title: Text(widget.initial == null ? '记一笔' : '编辑账目'),
-        actions: <Widget>[
-          IconButton(
-            tooltip: '保存',
-            onPressed: _saving ? null : _save,
-            icon: _saving
-                ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                : const Icon(Icons.check_rounded),
-          ),
-          const SizedBox(width: 4),
-        ],
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.only(
-            left: 14,
-            right: 14,
-            bottom: MediaQuery.viewInsetsOf(context).bottom + 22,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              const SizedBox(height: 10),
-              _TypeTabs(selected: _type, onSelected: _changeType),
-              const SizedBox(height: 14),
-              _AmountBox(
-                controller: _amountController,
-                focusNode: _amountFocusNode,
-                category: _type == EntryType.transfer ? '转账' : _category,
-                icon: _type == EntryType.transfer
-                    ? Icons.swap_horiz
-                    : _categoryIconFor(categories),
+          appBar: AppBar(
+            centerTitle: true,
+            title: Text(widget.initial == null ? '记一笔' : '编辑账目'),
+            actions: <Widget>[
+              IconButton(
+                tooltip: '保存',
+                onPressed: _saving ? null : _save,
+                icon: _saving
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.check_rounded),
               ),
-              if (_type != EntryType.transfer) ...<Widget>[
-                _CategoryGrid(
-                  categories: categories,
-                  selected: _category,
-                  onSelected: (String value) {
-                    _dismissKeyboard();
-                    setState(() => _category = value);
-                  },
-                  onAdd: _addCategory,
-                  onLongPress: (LedgerCategory category) =>
-                      _addCategory(category),
-                ),
-                if (widget.controller.multiEnabled)
-                  _PickerField(
-                    title: _type == EntryType.income ? '收入归属' : '支出归属',
-                    value: _memberSummary(members),
-                    helpText: _type == EntryType.income
-                        ? '该笔收入计入哪些成员的收入统计，不代表资金一定进入这些成员的荷包。'
-                        : '该笔消费计入哪些成员的支出统计，不代表由这些成员出资。',
-                    onTap: () => _pickMembers(members),
+              const SizedBox(width: 4),
+            ],
+          ),
+          body: SafeArea(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.only(
+                left: 14,
+                right: 14,
+                bottom: MediaQuery.viewInsetsOf(context).bottom + 22,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const SizedBox(height: 10),
+                  _TypeTabs(selected: _type, onSelected: _changeType),
+                  const SizedBox(height: 14),
+                  _AmountBox(
+                    controller: _amountController,
+                    focusNode: _amountFocusNode,
+                    category: _type == EntryType.transfer ? '转账' : _category,
+                    icon: _type == EntryType.transfer
+                        ? Icons.swap_horiz
+                        : _categoryIconFor(categories),
                   ),
-                if (_type == EntryType.expense || _type == EntryType.income)
-                  _PickerField(
-                    title: _type == EntryType.expense ? '扣款荷包' : '入账荷包',
-                    value: _walletSourceSummary(members),
-                    helpText: _type == EntryType.expense
-                        ? '用于支付该笔消费的成员荷包或公共资金，会减少对应余额。'
-                        : '公共资金不向成员分钱。选择跟随收入归属时，按归属金额分配；指定一个荷包时，整笔存入该荷包。',
-                    onTap: () => _pickWalletSourceForEntry(members),
-                  ),
-                if (_showSplit)
-                  _PickerField(
-                    title: _type == EntryType.income ? '归属金额' : '分摊金额',
-                    value: _customPayerSplit && _customPayerAmounts.isNotEmpty
-                        ? '自由填写'
-                        : '均分 · 可自由填写',
-                    onTap: () => _editPayerSplit(members),
-                  ),
-                _PickerField(
-                  title: _type == EntryType.expense ? '付款账户' : '收款账户',
-                  value: _fundingSummary(accounts, account),
-                  helpText: _type == EntryType.expense
-                      ? '实际从哪个账户扣款。'
-                      : '实际存入哪个账户。',
-                  onTap: () => _editFundings(accounts: accounts),
-                ),
-                if (widget.controller.multiEnabled) ...<Widget>[
-                  _PickerField(
-                    title: '更多信息',
-                    value: _showMoreInfo
-                        ? _moreInfoSummary(members)
-                        : '发起者、记录者（可选）',
-                    onTap: () => setState(() => _showMoreInfo = !_showMoreInfo),
-                    showTapEffect: false,
-                  ),
-                  if (_showMoreInfo)
+                  if (_type != EntryType.transfer) ...<Widget>[
+                    _CategoryGrid(
+                      categories: categories,
+                      selected: _category,
+                      onSelected: (String value) {
+                        _dismissKeyboard();
+                        setState(() => _category = value);
+                      },
+                      onAdd: _addCategory,
+                      onLongPress: (LedgerCategory category) =>
+                          _addCategory(category),
+                    ),
+                    if (widget.controller.multiEnabled)
+                      _PickerField(
+                        title: _type == EntryType.income ? '收入归属' : '支出归属',
+                        value: _memberSummary(members),
+                        helpText: _type == EntryType.income
+                            ? '该笔收入计入哪些成员的收入统计，不代表资金一定进入这些成员的荷包。'
+                            : '该笔消费计入哪些成员的支出统计，不代表由这些成员出资。',
+                        onTap: () => _pickMembers(members),
+                      ),
+                    if (_type == EntryType.expense || _type == EntryType.income)
+                      _PickerField(
+                        title: _type == EntryType.expense ? '扣款荷包' : '入账荷包',
+                        value: _walletSourceSummary(members),
+                        helpText: _type == EntryType.expense
+                            ? '用于支付该笔消费的成员荷包或公共资金，会减少对应余额。'
+                            : '公共资金不向成员分钱。选择跟随收入归属时，按归属金额分配；指定一个荷包时，整笔存入该荷包。',
+                        onTap: () => _pickWalletSourceForEntry(members),
+                      ),
+                    if (_showSplit)
+                      _PickerField(
+                        title: _type == EntryType.income ? '归属金额' : '分摊金额',
+                        value:
+                            _customPayerSplit && _customPayerAmounts.isNotEmpty
+                            ? '自由填写'
+                            : '均分 · 可自由填写',
+                        onTap: () => _editPayerSplit(members),
+                      ),
                     _PickerField(
-                      title: '发起者',
-                      value: _initiatorSummary(members),
+                      title: _type == EntryType.expense ? '付款账户' : '收款账户',
+                      value: _fundingSummary(accounts, account),
                       helpText: _type == EntryType.expense
-                          ? '谁发起了该笔消费，不影响余额和收支统计。'
-                          : '谁发起或促成了该笔收入，不影响余额和收支统计。',
-                      onTap: () => _pickInitiator(members),
+                          ? '实际从哪个账户扣款。'
+                          : '实际存入哪个账户。',
+                      onTap: () => _editFundings(accounts: accounts),
                     ),
-                  if (_showMoreInfo)
+                    if (widget.controller.multiEnabled) ...<Widget>[
+                      _PickerField(
+                        title: '更多信息',
+                        value: _showMoreInfo
+                            ? _moreInfoSummary(members)
+                            : '发起者、记录者（可选）',
+                        onTap: () =>
+                            setState(() => _showMoreInfo = !_showMoreInfo),
+                        showTapEffect: false,
+                      ),
+                      if (_showMoreInfo)
+                        _PickerField(
+                          title: '发起者',
+                          value: _initiatorSummary(members),
+                          helpText: _type == EntryType.expense
+                              ? '谁发起了该笔消费，不影响余额和收支统计。'
+                              : '谁发起或促成了该笔收入，不影响余额和收支统计。',
+                          onTap: () => _pickInitiator(members),
+                        ),
+                      if (_showMoreInfo)
+                        _PickerField(
+                          title: '记录者',
+                          value: _recorderSummary(members),
+                          helpText: '谁录入了这笔账，不影响余额和收支统计。',
+                          onTap: () => _pickRecorders(members),
+                        ),
+                    ],
+                  ] else ...<Widget>[
                     _PickerField(
-                      title: '记录者',
-                      value: _recorderSummary(members),
-                      helpText: '谁录入了这笔账，不影响余额和收支统计。',
-                      onTap: () => _pickRecorders(members),
-                    ),
-                ],
-              ] else ...<Widget>[
-                _PickerField(
-                  title: '转出账户',
-                  value: account?.name ?? '请选择',
-                  onTap: () => _pickAccount(
-                    title: '选择转出账户',
-                    accounts: accounts,
-                    selectedId: _accountId,
-                    excludedId: _toAccountId,
-                    onSelected: (int id) => setState(() => _accountId = id),
-                  ),
-                ),
-                _PickerField(
-                  title: '转入账户',
-                  value: toAccount?.name ?? '请选择',
-                  onTap: () => _pickAccount(
-                    title: '选择转入账户',
-                    accounts: accounts,
-                    selectedId: _toAccountId,
-                    excludedId: _accountId,
-                    onSelected: (int id) => setState(() => _toAccountId = id),
-                  ),
-                ),
-              ],
-              Container(
-                margin: const EdgeInsets.only(top: 10),
-                decoration: BoxDecoration(
-                  color: surface,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  children: <Widget>[
-                    InkWell(
-                      onTap: _pickDateTime,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 16,
-                          vertical: 16,
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            const Text('时间'),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Text(
-                                _formatDateTime(_occurredAt),
-                                maxLines: 2,
-                                textAlign: TextAlign.right,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                      title: '转出账户',
+                      value: account?.name ?? '请选择',
+                      onTap: () => _pickAccount(
+                        title: '选择转出账户',
+                        accounts: accounts,
+                        selectedId: _accountId,
+                        excludedId: _toAccountId,
+                        onSelected: (int id) => setState(() => _accountId = id),
                       ),
                     ),
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: TextField(
-                        controller: _noteController,
-                        decoration: const InputDecoration(
-                          labelText: '备注',
-                          hintText: '写点什么…',
-                          border: InputBorder.none,
-                        ),
+                    _PickerField(
+                      title: '转入账户',
+                      value: toAccount?.name ?? '请选择',
+                      onTap: () => _pickAccount(
+                        title: '选择转入账户',
+                        accounts: accounts,
+                        selectedId: _toAccountId,
+                        excludedId: _accountId,
+                        onSelected: (int id) =>
+                            setState(() => _toAccountId = id),
                       ),
                     ),
                   ],
-                ),
-              ),
-              if (_type != EntryType.transfer)
-                Container(
-                  margin: const EdgeInsets.only(top: 10),
-                  decoration: BoxDecoration(
-                    color: surface,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    children: <Widget>[
-                      if (_type == EntryType.expense) ...<Widget>[
-                        SwitchListTile(
-                          title: const Text('预算外花销'),
-                          subtitle: const Text('计入本月总支出，但不占用预算额度'),
-                          value: _outsideBudget,
-                          onChanged: (bool value) =>
-                              setState(() => _outsideBudget = value),
-                        ),
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                      ],
-                      SwitchListTile(
-                        title: const Text('设为周期账目'),
-                        subtitle: const Text('到期时提醒手动确认记账'),
-                        value: _recurring,
-                        onChanged: (bool value) =>
-                            setState(() => _recurring = value),
-                      ),
-                      if (_recurring) ...<Widget>[
-                        const Divider(height: 1, indent: 16, endIndent: 16),
-                        ListTile(
-                          title: const Text('重复周期'),
-                          trailing: DropdownButtonHideUnderline(
-                            child: DropdownButton<String>(
-                              value: _frequency,
-                              items: const <DropdownMenuItem<String>>[
-                                DropdownMenuItem(
-                                  value: 'year',
-                                  child: Text('每年'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'month',
-                                  child: Text('每月'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'week',
-                                  child: Text('每周'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'day',
-                                  child: Text('每天'),
+                  Container(
+                    margin: const EdgeInsets.only(top: 10),
+                    decoration: BoxDecoration(
+                      color: surface,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      children: <Widget>[
+                        InkWell(
+                          onTap: _pickDateTime,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 16,
+                            ),
+                            child: Row(
+                              children: <Widget>[
+                                const Text('时间'),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    _formatDateTime(_occurredAt),
+                                    maxLines: 2,
+                                    textAlign: TextAlign.right,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.onSurfaceVariant,
+                                    ),
+                                  ),
                                 ),
                               ],
-                              onChanged: (String? value) => setState(
-                                () => _frequency = value ?? _frequency,
-                              ),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1, indent: 16, endIndent: 16),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: TextField(
+                            controller: _noteController,
+                            decoration: const InputDecoration(
+                              labelText: '备注',
+                              hintText: '写点什么…',
+                              border: InputBorder.none,
                             ),
                           ),
                         ),
                       ],
-                    ],
+                    ),
                   ),
-                ),
-            ],
+                  if (_type != EntryType.transfer)
+                    Container(
+                      margin: const EdgeInsets.only(top: 10),
+                      decoration: BoxDecoration(
+                        color: surface,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Column(
+                        children: <Widget>[
+                          if (_type == EntryType.expense) ...<Widget>[
+                            SwitchListTile(
+                              title: const Text('预算外花销'),
+                              subtitle: const Text('计入本月总支出，但不占用预算额度'),
+                              value: _outsideBudget,
+                              onChanged: (bool value) =>
+                                  setState(() => _outsideBudget = value),
+                            ),
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                          ],
+                          SwitchListTile(
+                            title: const Text('设为周期账目'),
+                            subtitle: const Text('到期时提醒手动确认记账'),
+                            value: _recurring,
+                            onChanged: (bool value) =>
+                                setState(() => _recurring = value),
+                          ),
+                          if (_recurring) ...<Widget>[
+                            const Divider(height: 1, indent: 16, endIndent: 16),
+                            ListTile(
+                              title: const Text('重复周期'),
+                              trailing: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: _frequency,
+                                  items: const <DropdownMenuItem<String>>[
+                                    DropdownMenuItem(
+                                      value: 'year',
+                                      child: Text('每年'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'month',
+                                      child: Text('每月'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'week',
+                                      child: Text('每周'),
+                                    ),
+                                    DropdownMenuItem(
+                                      value: 'day',
+                                      child: Text('每天'),
+                                    ),
+                                  ],
+                                  onChanged: (String? value) => setState(
+                                    () => _frequency = value ?? _frequency,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
-    )));
+    );
   }
 
   Future<void> _pickAccount({

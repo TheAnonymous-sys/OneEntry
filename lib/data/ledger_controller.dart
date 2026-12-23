@@ -242,7 +242,10 @@ class LedgerController extends ChangeNotifier {
 
   // Completion means the transaction committed. A later reload failure must
   // never lead to submitting this draft a second time.
-  Future<LedgerEntry> commitEntry(LedgerEntry draft, {LedgerEntry? previous}) async {
+  Future<LedgerEntry> commitEntry(
+    LedgerEntry draft, {
+    LedgerEntry? previous,
+  }) async {
     if (previous == null) {
       return DiagnosticLog.run(
         DiagnosticEvent.addEntry,
