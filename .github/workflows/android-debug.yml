@@ -69,8 +69,8 @@ jobs:
           # One-time 0.4.2 promotion from 0.4.1. Later pushes still default to preview.
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_CHANNEL" == "stable" ]] ||
              [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" &&
-                "$APP_VERSION" == "0.4.2" && "${{ github.event.before }}" == "71725f4cd0dd9772bb96eb87b39f218d0b77cf46" &&
-                "$(git cat-file -p HEAD | sed -n '2s/^parent //p')" == "afb67ab03264151b774a32c329ecda031506403c" ]]; then
+                "$APP_VERSION" == "0.4.2" && "${{ github.event.before }}" == "16c639a9ff4021126e3ac783b7d42fb1b85aaa0b" &&
+                "$(git cat-file -p HEAD | sed -n '2s/^parent //p')" == "16c639a9ff4021126e3ac783b7d42fb1b85aaa0b" ]]; then
             echo "RELEASE_IS_PRERELEASE=false" >> "$GITHUB_ENV"
             echo "RELEASE_CHANNEL_LABEL=Stable" >> "$GITHUB_ENV"
             echo "RELEASE_TAG=release-build-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
@@ -144,23 +144,39 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
-          test -x "$tools"
+          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$signer" || { echo "::error::Missing apksigner"; exit 1; }
           apk_dir=build/app/outputs/flutter-apk
           mkdir -p "$RUNNER_TEMP/previous"
           gh release download --repo "$GITHUB_REPOSITORY" --pattern 'OneEntry-v*-arm64-v8a-release.apk' --dir "$RUNNER_TEMP/previous"
-          certificate() {
-            "$tools" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
-          }
           previous=("$RUNNER_TEMP"/previous/OneEntry-v*-arm64-v8a-release.apk)
+          echo "Verifying previous stable APK: ${previous[0]##*/}"
+          certificate() {
+            local report cert
+            report="$("$signer" verify --print-certs "$1")" || {
+              echo "::error::apksigner verification failed for ${1##*/}" >&2
+              return 1
+            }
+            cert="$(sed -nE 's/.*certificate SHA-256 digest:[[:space:]]*([A-Fa-f0-9]{64}).*/\1/p' <<< "$report" | sort -u)"
+            if [[ -z "$cert" ]]; then
+              # minSdk 23 APKs also carry a JAR signature.
+              cert="$(keytool -printcert -rfc -jarfile "$1" | openssl x509 -outform DER | sha256sum | cut -d ' ' -f 1)" || return 1
+            fi
+            test -n "$cert" || { echo "::error::No signing certificate for ${1##*/}" >&2; return 1; }
+            printf '%s\n' "$cert"
+          }
           expected="$(certificate "${previous[0]}")"
-          test -n "$expected"
+          echo "Previous stable signer: $expected"
           for abi in arm64-v8a armeabi-v7a x86_64; do
             apk="$apk_dir/OneEntry-v$APP_VERSION-$abi-release.apk"
-            test "$(certificate "$apk")" = "$expected"
-            package="$("${tools%/*}/aapt" dump badging "$apk" | sed -n '1p')"
-            [[ "$package" == "package: name='com.junxu.yibi' versionCode='"*" versionName='$APP_VERSION'"* ]]
-            echo "Verified $abi package and signing certificate against previous release"
+            echo "Checking $apk"
+            actual="$(certificate "$apk")"
+            [[ "$actual" == "$expected" ]] || { echo "::error::Different signer on $abi: $actual"; exit 1; }
+            echo "Verified $abi signing certificate against previous release"
+            info="$("${signer%/*}/aapt" dump badging "$apk" | sed -n '/^package:/p')"
+            echo "$info"
+            [[ "$info" == *"name='com.junxu.yibi'"* ]] || { echo "::error::Package name mismatch for $abi"; exit 1; }
+            [[ "$info" == *"versionName='$APP_VERSION'"* ]] || { echo "::error::Version mismatch for $abi"; exit 1; }
             sha256sum "$apk"
           done
 
