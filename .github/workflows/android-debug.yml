@@ -21,7 +21,23 @@ permissions:
   contents: write
 
 jobs:
+  complete-release-title:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '1dc25a9b4bfa2556a3eb66b306b297e61960021b'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Complete 0.4.2 title without modifying assets or tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/releases/495457438"
+          test "$(gh api "$endpoint" --jq .tag_name)" = release-build-99
+          test "$(gh api "$endpoint" --jq .target_commitish)" = "1dc25a9b4bfa2556a3eb66b306b297e61960021b"
+          test "$(gh api "$endpoint" --jq .name)" = 'OneEntry 0.4.2 (Stable'
+          gh api --method PATCH "$endpoint" -f name='OneEntry 0.4.2 (Stable #99)' --jq .name
+
   build-android-apk:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '1dc25a9b4bfa2556a3eb66b306b297e61960021b'
     runs-on: ubuntu-latest
     env:
       BUILD_MODE: debug
@@ -66,11 +82,7 @@ jobs:
         env:
           REQUESTED_CHANNEL: ${{ github.event.inputs.release_channel }}
         run: |
-          # One-time 0.4.2 promotion from 0.4.1. Later pushes still default to preview.
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_CHANNEL" == "stable" ]] ||
-             [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" &&
-                "$APP_VERSION" == "0.4.2" && "${{ github.event.before }}" == "16c639a9ff4021126e3ac783b7d42fb1b85aaa0b" &&
-                "$(git cat-file -p HEAD | sed -n '2s/^parent //p')" == "16c639a9ff4021126e3ac783b7d42fb1b85aaa0b" ]]; then
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_CHANNEL" == "stable" ]]; then
             echo "RELEASE_IS_PRERELEASE=false" >> "$GITHUB_ENV"
             echo "RELEASE_CHANNEL_LABEL=Stable" >> "$GITHUB_ENV"
             echo "RELEASE_TAG=release-build-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
@@ -196,7 +208,7 @@ jobs:
           tag_name: ${{ env.RELEASE_TAG }}
           target_commitish: ${{ github.sha }}
           fail_on_unmatched_files: true
-          name: OneEntry ${{ env.APP_VERSION }} (${{ env.RELEASE_CHANNEL_LABEL }} #${{ github.run_number }})
+          name: "OneEntry ${{ env.APP_VERSION }} (${{ env.RELEASE_CHANNEL_LABEL }} #${{ github.run_number }})"
           prerelease: ${{ env.RELEASE_IS_PRERELEASE }}
           generate_release_notes: false
           body: |
