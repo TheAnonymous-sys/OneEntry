@@ -66,7 +66,11 @@ jobs:
         env:
           REQUESTED_CHANNEL: ${{ github.event.inputs.release_channel }}
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_CHANNEL" == "stable" ]]; then
+          # One-time 0.4.2 promotion from 0.4.1. Later pushes still default to preview.
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" && "$REQUESTED_CHANNEL" == "stable" ]] ||
+             [[ "$GITHUB_EVENT_NAME" == "push" && "$GITHUB_REF" == "refs/heads/main" &&
+                "$APP_VERSION" == "0.4.2" && "${{ github.event.before }}" == "71725f4cd0dd9772bb96eb87b39f218d0b77cf46" &&
+                "$(git cat-file -p HEAD | sed -n '2s/^parent //p')" == "afb67ab03264151b774a32c329ecda031506403c" ]]; then
             echo "RELEASE_IS_PRERELEASE=false" >> "$GITHUB_ENV"
             echo "RELEASE_CHANNEL_LABEL=Stable" >> "$GITHUB_ENV"
             echo "RELEASE_TAG=release-build-${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
@@ -133,6 +137,33 @@ jobs:
             mv "$apk" "$(dirname "$apk")/OneEntry-v${APP_VERSION}-${suffix}"
           done
 
+      - name: Verify stable APKs against the previous release
+        if: env.RELEASE_IS_PRERELEASE == 'false'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)"
+          test -x "$tools"
+          apk_dir=build/app/outputs/flutter-apk
+          mkdir -p "$RUNNER_TEMP/previous"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern 'OneEntry-v*-arm64-v8a-release.apk' --dir "$RUNNER_TEMP/previous"
+          certificate() {
+            "$tools" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          previous=("$RUNNER_TEMP"/previous/OneEntry-v*-arm64-v8a-release.apk)
+          expected="$(certificate "${previous[0]}")"
+          test -n "$expected"
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            apk="$apk_dir/OneEntry-v$APP_VERSION-$abi-release.apk"
+            test "$(certificate "$apk")" = "$expected"
+            package="$("${tools%/*}/aapt" dump badging "$apk" | sed -n '1p')"
+            [[ "$package" == "package: name='com.junxu.yibi' versionCode='"*" versionName='$APP_VERSION'"* ]]
+            echo "Verified $abi package and signing certificate against previous release"
+            sha256sum "$apk"
+          done
+
       - name: Upload split APK artifacts
         if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@v4
@@ -147,6 +178,8 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
           name: OneEntry ${{ env.APP_VERSION }} (${{ env.RELEASE_CHANNEL_LABEL }} #${{ github.run_number }})
           prerelease: ${{ env.RELEASE_IS_PRERELEASE }}
           generate_release_notes: false
