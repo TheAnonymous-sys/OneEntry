@@ -21,23 +21,7 @@ permissions:
   contents: write
 
 jobs:
-  complete-release-title:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.before == '1dc25a9b4bfa2556a3eb66b306b297e61960021b'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Complete 0.4.2 title without modifying assets or tags
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          endpoint="repos/$GITHUB_REPOSITORY/releases/495457438"
-          test "$(gh api "$endpoint" --jq .tag_name)" = release-build-99
-          test "$(gh api "$endpoint" --jq .target_commitish)" = "1dc25a9b4bfa2556a3eb66b306b297e61960021b"
-          test "$(gh api "$endpoint" --jq .name)" = 'OneEntry 0.4.2 (Stable'
-          gh api --method PATCH "$endpoint" -f name='OneEntry 0.4.2 (Stable #99)' --jq .name
-
   build-android-apk:
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main' || github.event.before != '1dc25a9b4bfa2556a3eb66b306b297e61960021b'
     runs-on: ubuntu-latest
     env:
       BUILD_MODE: debug
