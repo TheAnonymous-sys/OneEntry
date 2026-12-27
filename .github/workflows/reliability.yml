@@ -1,0 +1,53 @@
+name: OneEntry reliability tests
+on:
+  push:
+    branches: [codex/oneentry-reliability-043]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out private repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Flutter 3.41.4 from the official repository
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.41.4 https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Flutter
+        shell: bash
+        run: flutter --version
+
+      - name: Resolve dependencies
+        shell: bash
+        run: flutter pub get
+
+      - name: Check Dart formatting
+        shell: bash
+        run: |
+          dart format lib test/reliability_test.dart
+          git diff -U1
+
+      - name: Test reminder scheduling
+        run: |
+          javac -d "$RUNNER_TEMP/reminder" android/app/src/main/java/com/junxu/yibi/DailyReminderPlan.java tool/DailyReminderPlanTest.java
+          java -cp "$RUNNER_TEMP/reminder" com.junxu.yibi.DailyReminderPlanTest
+
+      - name: Analyze source
+        shell: bash
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run tests
+        shell: bash
+        run: flutter test --no-pub
+

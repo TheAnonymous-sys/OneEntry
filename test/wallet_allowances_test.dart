@@ -113,7 +113,9 @@ void main() {
     await expectLater(repo.confirmAllowance(plan), throwsStateError);
     final backup = await repo.exportBackup();
     await repo.deleteAllowance((await repo.load()).walletAllowances.single);
-    await repo.replaceFromBackup(backup);
+    await expectLater(repo.replaceFromBackup(backup), throwsStateError);
+    expect((await repo.load()).commonFund, 6.55);
+    await repo.replaceFromBackup(backup, allowEmptyOverwrite: true);
     final data = await repo.load();
     expect(data.walletAllowances.single.pending, isFalse);
     expect(data.walletAllowances.single.lastConfirmed, isNotNull);
@@ -127,7 +129,7 @@ void main() {
     final tables = backup['tables'] as Map;
     tables.remove('wallet_allowances');
     backup['schemaVersion'] = 11;
-    await repo.replaceFromBackup(backup);
+    await repo.replaceFromBackup(backup, allowEmptyOverwrite: true);
     expect((await repo.load()).walletAllowances, isEmpty);
     expect((await repo.load()).memberWallets[member], 3.45);
   });

@@ -51,13 +51,7 @@ class ReminderReceiver : BroadcastReceiver() {
                     val name = cursor.getString(1)
                     val frequency = cursor.getString(2)
                     val anchor = Calendar.getInstance().apply { time = parser.parse(cursor.getString(3)) ?: now.time }
-                    val due = when (frequency) {
-                        "day" -> true
-                        "week" -> anchor.get(Calendar.DAY_OF_WEEK) == now.get(Calendar.DAY_OF_WEEK)
-                        "month" -> anchor.get(Calendar.DAY_OF_MONTH).coerceAtMost(now.getActualMaximum(Calendar.DAY_OF_MONTH)) == now.get(Calendar.DAY_OF_MONTH)
-                        "year" -> anchor.get(Calendar.MONTH) == now.get(Calendar.MONTH) && anchor.get(Calendar.DAY_OF_MONTH) == now.get(Calendar.DAY_OF_MONTH)
-                        else -> false
-                    }
+                    val due = DailyReminderPlan.recurringDue(anchor, now, frequency)
                     if (due) dueRules += id to name
                 }
             }

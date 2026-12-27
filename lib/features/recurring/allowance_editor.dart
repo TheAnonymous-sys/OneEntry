@@ -179,7 +179,14 @@ class _AllowanceTile extends StatelessWidget {
     final messenger = ScaffoldMessenger.of(context);
     try {
       if (paying) {
-        await controller.confirmAllowance(rule);
+        final refreshed = await controller.confirmAllowance(rule);
+        if (!context.mounted) return;
+        if (!refreshed) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('分配已入账，页面刷新失败。请重新打开一笔，不要重复分配。')),
+          );
+          return;
+        }
         messenger.showSnackBar(
           SnackBar(content: Text('已向${member}分配 ${rule.amountLabel}')),
         );

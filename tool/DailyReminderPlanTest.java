@@ -3,6 +3,7 @@ package com.junxu.yibi;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.util.Arrays;
+import java.util.Calendar;
 import java.util.TimeZone;
 
 // Run from the repo root with a JDK, no Android device or Flutter SDK needed:
@@ -99,6 +100,19 @@ public final class DailyReminderPlanTest {
     }
 
     public static void main(String[] args) {
+        Calendar anchor = Calendar.getInstance(ZONE);
+        Calendar today = Calendar.getInstance(ZONE);
+        anchor.set(2024, 1, 29);
+        today.set(2024, 1, 22);
+        for (String period : Arrays.asList("day", "week", "month", "year")) {
+            check(!DailyReminderPlan.recurringDue(anchor, today, period), "before start");
+        }
+        today.set(2025, 1, 28);
+        check(DailyReminderPlan.recurringDue(anchor, today, "year"), "short February");
+        today.set(2028, 1, 28);
+        check(!DailyReminderPlan.recurringDue(anchor, today, "year"), "early leap day");
+        today.set(2028, 1, 29);
+        check(DailyReminderPlan.recurringDue(anchor, today, "year"), "leap day");
         long first = time("2026-12-16T23:55");
         weekWithoutCallbacks(first);
         consecutiveDays(first);

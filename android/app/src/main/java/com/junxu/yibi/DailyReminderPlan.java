@@ -6,6 +6,22 @@ import java.util.TimeZone;
 
 /** Local wall-clock slots shared by the alarm receiver and startup/boot recovery. */
 public final class DailyReminderPlan {
+    public static boolean recurringDue(Calendar anchor, Calendar today, String frequency) {
+        int year = today.get(Calendar.YEAR);
+        if (year < anchor.get(Calendar.YEAR) ||
+                (year == anchor.get(Calendar.YEAR) &&
+                 today.get(Calendar.DAY_OF_YEAR) < anchor.get(Calendar.DAY_OF_YEAR))) return false;
+        int day = Math.min(anchor.get(Calendar.DAY_OF_MONTH), today.getActualMaximum(Calendar.DAY_OF_MONTH));
+        switch (frequency) {
+            case "day": return true;
+            case "week": return anchor.get(Calendar.DAY_OF_WEEK) == today.get(Calendar.DAY_OF_WEEK);
+            case "month": return today.get(Calendar.DAY_OF_MONTH) == day;
+            case "year": return anchor.get(Calendar.MONTH) == today.get(Calendar.MONTH)
+                    && today.get(Calendar.DAY_OF_MONTH) == day;
+            default: return false;
+        }
+    }
+
     public static final int DAYS = 7;
     private static final long BACKUP_DELAY = 10 * 60_000L;
     private static final long RECOVERY_WINDOW = 60 * 60_000L;

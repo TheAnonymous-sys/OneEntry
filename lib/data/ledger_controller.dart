@@ -703,12 +703,18 @@ class LedgerController extends ChangeNotifier {
     await initialize();
   }
 
-  Future<void> confirmAllowance(WalletAllowance rule) async {
+  Future<bool> confirmAllowance(WalletAllowance rule) async {
     await DiagnosticLog.run(
       DiagnosticEvent.confirmAllowance,
       () => _repository.confirmAllowance(rule),
     );
-    await initialize();
+    try {
+      await initialize();
+      return true;
+    } catch (error, stack) {
+      debugPrint('分配已提交，刷新失败: $error\n$stack');
+      return false;
+    }
   }
 
   Future<void> saveRecurringRule(RecurringRule rule) async {

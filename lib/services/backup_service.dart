@@ -5,7 +5,6 @@ import 'package:archive/archive.dart';
 
 import '../data/ledger_controller.dart';
 import '../data/ledger_repository.dart';
-import '../models/ledger_models.dart';
 import 'system_file_service.dart';
 import 'snapshot_service.dart';
 import 'tonglv_importer.dart';
@@ -37,7 +36,7 @@ class BackupService {
           bytes: jsonBytes,
         );
       case ExportFormat.zip:
-        final Uint8List csv = _csvBytes(controller);
+        final Uint8List csv = csvFromBackup(backup);
         final Archive archive = Archive()
           ..addFile(ArchiveFile('backup.json', jsonBytes.length, jsonBytes))
           ..addFile(ArchiveFile('transactions.csv', csv.length, csv));
@@ -182,38 +181,42 @@ class BackupService {
     return '已从 ${document.name} 恢复数据';
   }
 
-  static Uint8List _csvBytes(LedgerController controller) {
-    final List<List<Object?>> rows = <List<Object?>>[
+  static Uint8List csvFromBackup(Map<String, Object?> backup) {
+    final tables = backup['tables'] as Map;
+    Iterable<Map> data(String key) => (tables[key] as List).cast<Map>();
+    Map<int, String> names(String table) => {
+      for (final row in data(table)) row['id'] as int: row['name'] as String,
+    };
+    final accounts = names('accounts');
+    final members = names('members');
+    final categories = names('categories');
+    final participants = <int, List<int>>{};
+    for (final row in data('transaction_members')) {
+      participants
+          .putIfAbsent(row['transaction_id'] as int, () => <int>[])
+          .add(row['member_id'] as int);
+    }
+    final entries = data('transactions').toList()
+      ..sort((a, b) {
+        final date = (b['occurred_at'] as int).compareTo(a['occurred_at'] as int);
+        return date != 0 ? date : (b['id'] as int).compareTo(a['id'] as int);
+      });
+    final rows = <List<Object?>>[
       <Object?>['日期时间', '类型', '分类', '金额', '账户', '转入账户', '成员', '备注'],
-      ...controller.entries.map((LedgerEntry entry) {
-        final String account = controller.accounts
-            .where((item) => item.id == entry.accountId)
-            .map((item) => item.name)
-            .join();
-        final String target = controller.accounts
-            .where((item) => item.id == entry.toAccountId)
-            .map((item) => item.name)
-            .join();
-        final String members = entry.memberIds
-            .map(
-              (int id) => controller.members
-                  .where((item) => item.id == id)
-                  .map((item) => item.name)
-                  .join(),
-            )
-            .where((String value) => value.isNotEmpty)
-            .join('、');
-        return <Object?>[
-          entry.occurredAt.toIso8601String(),
-          entry.type.name,
-          entry.category,
-          entry.amount,
-          account,
-          target,
-          members,
-          entry.note,
-        ];
-      }),
+      for (final row in entries)
+        <Object?>[
+          DateTime.fromMillisecondsSinceEpoch(row['occurred_at'] as int).toIso8601String(),
+          row['type'],
+          categories[row['category_id']] ?? (row['type'] == 'transfer' ? '转账' : '其他'),
+          (row['amount_minor'] as int) / 100,
+          accounts[row['account_id']] ?? '',
+          accounts[row['to_account_id']] ?? '',
+          ((participants[row['id']] ?? <int>[])..sort())
+              .map((id) => members[id])
+              .whereType<String>()
+              .join('、'),
+          row['note'],
+        ],
     ];
     final String csv = rows
         .map((row) => row.map(_csvCell).join(','))

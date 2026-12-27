@@ -2584,16 +2584,18 @@ class LedgerRepository {
 
   Future<Map<String, Object?>> exportBackup() async {
     final Database db = await _appDatabase.database;
-    final Map<String, Object?> tables = <String, Object?>{};
-    for (final String table in backupTables) {
-      tables[table] = await db.query(table);
-    }
-    return <String, Object?>{
-      'format': 'oneentry-backup',
-      'schemaVersion': AppDatabase.schemaVersion,
-      'exportedAt': DateTime.now().toUtc().toIso8601String(),
-      'tables': tables,
-    };
+    return db.transaction((txn) async {
+      final Map<String, Object?> tables = <String, Object?>{};
+      for (final String table in backupTables) {
+        tables[table] = await txn.query(table);
+      }
+      return <String, Object?>{
+        'format': 'oneentry-backup',
+        'schemaVersion': AppDatabase.schemaVersion,
+        'exportedAt': DateTime.now().toUtc().toIso8601String(),
+        'tables': tables,
+      };
+    });
   }
 
   BackupSummary inspectBackup(Map<String, Object?> backup) {
@@ -2652,23 +2654,23 @@ class LedgerRepository {
     _normalizeBudgetTotalsForRestore(tables);
     final Database db = await _appDatabase.database;
     final BackupSummary summary = inspectBackup(backup);
-    final int currentContent =
-        (Sqflite.firstIntValue(
-              await db.rawQuery('SELECT COUNT(*) FROM transactions'),
-            ) ??
-            0) +
-        (Sqflite.firstIntValue(
-              await db.rawQuery('SELECT COUNT(*) FROM budgets'),
-            ) ??
-            0) +
-        (Sqflite.firstIntValue(
-              await db.rawQuery('SELECT COUNT(*) FROM budget_total_rules'),
-            ) ??
-            0);
-    if (summary.emptyLedger && currentContent > 0 && !allowEmptyOverwrite) {
-      throw StateError('空账本将覆盖当前数据，需要再次确认');
-    }
     await db.transaction((Transaction txn) async {
+      if (summary.emptyLedger && !allowEmptyOverwrite) {
+        final occupied = await txn.rawQuery('''
+          SELECT 1 WHERE EXISTS (SELECT 1 FROM transactions)
+            OR EXISTS (SELECT 1 FROM budgets)
+            OR EXISTS (SELECT 1 FROM budget_total_rules)
+            OR EXISTS (SELECT 1 FROM member_budgets)
+            OR EXISTS (SELECT 1 FROM members)
+            OR EXISTS (SELECT 1 FROM accounts)
+            OR EXISTS (SELECT 1 FROM recurring_rules)
+            OR EXISTS (SELECT 1 FROM wallet_allowances)
+            OR EXISTS (SELECT 1 FROM wallet_state WHERE common_balance_minor <> 0)
+        ''');
+        if (occupied.isNotEmpty) {
+          throw StateError('空账本将覆盖当前数据，需要再次确认');
+        }
+      }
       for (final String table in <String>[
         'transaction_recorders',
         'data_repair_records',
