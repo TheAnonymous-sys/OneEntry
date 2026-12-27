@@ -35,8 +35,7 @@ jobs:
       - name: Check Dart formatting
         shell: bash
         run: |
-          dart format lib test/reliability_test.dart
-          git diff -U1
+          dart format --output=none --set-exit-if-changed lib test/reliability_test.dart
 
       - name: Test reminder scheduling
         run: |

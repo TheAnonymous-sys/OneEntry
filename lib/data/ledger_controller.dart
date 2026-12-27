@@ -711,8 +711,8 @@ class LedgerController extends ChangeNotifier {
     try {
       await initialize();
       return true;
-    } catch (error, stack) {
-      debugPrint('分配已提交，刷新失败: $error\n$stack');
+    } catch (_) {
+      // The transfer committed. Only the subsequent refresh failed.
       return false;
     }
   }

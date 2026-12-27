@@ -17,13 +17,16 @@ String normalizeSearch(String value) =>
 
 int? searchAmount(String query) {
   final value = query.replaceFirst(RegExp(r'^[¥￥]\s*'), '');
-  if (!RegExp(r'^(?:\d+|\d{1,3}(?:[,，]\d{3})+)(?:\.\d{1,2})?$').hasMatch(value)) {
+  if (!RegExp(
+    r'^(?:\d+|\d{1,3}(?:[,，]\d{3})+)(?:\.\d{1,2})?$',
+  ).hasMatch(value)) {
     return null;
   }
   final parts = value.replaceAll(RegExp('[,，]'), '').split('.');
   final whole = int.tryParse(parts.first);
   if (whole == null || whole > 90071992547409) return null;
-  return whole * 100 + (parts.length == 1 ? 0 : int.parse(parts.last.padRight(2, '0')));
+  return whole * 100 +
+      (parts.length == 1 ? 0 : int.parse(parts.last.padRight(2, '0')));
 }
 
 class HomePage extends StatefulWidget {
@@ -116,7 +119,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           });
         }
         final String query = normalizeSearch(_searchController.text);
-    final amountMinor = searchAmount(query);
+        final amountMinor = searchAmount(query);
         final List<LedgerEntry> periodEntries = widget.controller.visibleEntries
             .where(
               (LedgerEntry entry) =>
@@ -159,10 +162,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           };
           final String date =
               '${entry.occurredAt.year}-${entry.occurredAt.month.toString().padLeft(2, '0')}-${entry.occurredAt.day.toString().padLeft(2, '0')}';
-          if (amountMinor != null && (entry.amount * 100).round() == amountMinor) {
+          if (amountMinor != null &&
+              (entry.amount * 100).round() == amountMinor) {
             return true;
           }
-          final fields = '${entry.category} ${entry.note} $members $accounts $type';
+          final fields =
+              '${entry.category} ${entry.note} $members $accounts $type';
           return normalizeSearch(fields).contains(query) ||
               (amountMinor == null && date.contains(query));
         }).toList();

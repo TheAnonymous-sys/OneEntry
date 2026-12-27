@@ -36,7 +36,9 @@ void main() {
 
   test('正常完整备份可往返恢复', () async {
     final Map<String, Object?> backup = await controller.exportBackup();
-    await controller.replaceFromBackup(backup);
+    await expectLater(controller.replaceFromBackup(backup), throwsStateError);
+    expect(controller.accounts.single.balance, 321);
+    await controller.replaceFromBackup(backup, allowEmptyOverwrite: true);
     expect(controller.accounts.length, 1);
   });
 

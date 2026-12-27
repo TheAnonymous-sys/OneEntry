@@ -198,16 +198,21 @@ class BackupService {
     }
     final entries = data('transactions').toList()
       ..sort((a, b) {
-        final date = (b['occurred_at'] as int).compareTo(a['occurred_at'] as int);
+        final date = (b['occurred_at'] as int).compareTo(
+          a['occurred_at'] as int,
+        );
         return date != 0 ? date : (b['id'] as int).compareTo(a['id'] as int);
       });
     final rows = <List<Object?>>[
       <Object?>['日期时间', '类型', '分类', '金额', '账户', '转入账户', '成员', '备注'],
       for (final row in entries)
         <Object?>[
-          DateTime.fromMillisecondsSinceEpoch(row['occurred_at'] as int).toIso8601String(),
+          DateTime.fromMillisecondsSinceEpoch(
+            row['occurred_at'] as int,
+          ).toIso8601String(),
           row['type'],
-          categories[row['category_id']] ?? (row['type'] == 'transfer' ? '转账' : '其他'),
+          categories[row['category_id']] ??
+              (row['type'] == 'transfer' ? '转账' : '其他'),
           (row['amount_minor'] as int) / 100,
           accounts[row['account_id']] ?? '',
           accounts[row['to_account_id']] ?? '',

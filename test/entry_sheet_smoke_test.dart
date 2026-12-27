@@ -1096,7 +1096,8 @@ class _PlanController extends LedgerController {
   }
 
   @override
-  Future<void> confirmAllowance(WalletAllowance rule) async {
+  Future<bool> confirmAllowance(WalletAllowance rule) async {
     confirmations++;
+    return true;
   }
 }

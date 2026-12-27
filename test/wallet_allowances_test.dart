@@ -3,8 +3,16 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:yibi/data/app_database.dart';
+import 'package:yibi/data/ledger_controller.dart';
 import 'package:yibi/data/ledger_repository.dart';
 import 'package:yibi/models/ledger_models.dart';
+
+class _FailedRefresh extends LedgerController {
+  _FailedRefresh(LedgerRepository repository) : super(repository);
+
+  @override
+  Future<void> initialize() async => throw StateError('刷新失败');
+}
 
 void main() {
   sqfliteFfiInit();
@@ -132,6 +140,17 @@ void main() {
     await repo.replaceFromBackup(backup, allowEmptyOverwrite: true);
     expect((await repo.load()).walletAllowances, isEmpty);
     expect((await repo.load()).memberWallets[member], 3.45);
+  });
+
+  test('确认后刷新失败仍只分配一次', () async {
+    final controller = _FailedRefresh(repo);
+    addTearDown(controller.dispose);
+    final plan = await add(345);
+    expect(await controller.confirmAllowance(plan), isFalse);
+    await expectLater(controller.confirmAllowance(plan), throwsStateError);
+    final data = await repo.load();
+    expect(data.commonFund, 6.55);
+    expect(data.memberWallets[member], 3.45);
   });
 
   test('余额不足可重试，暂停和归档后拒绝旧确认', () async {
