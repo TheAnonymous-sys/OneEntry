@@ -109,6 +109,16 @@ void main() {
     await tester.tap(find.byIcon(Icons.search));
     await tester.pump();
     expect(find.text('共 2 笔'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '￥18.00');
+    await tester.pump();
+    expect(find.text('跨年搜索目标'), findsOneWidget);
+    expect(find.text('共 1 笔'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '20');
+    await tester.pump();
+    expect(find.text('全部账目中没有匹配结果'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '2001-02');
+    await tester.pump();
+    expect(find.text('另一笔历史账目'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '跨年搜索目标');
     await tester.pump();
 
