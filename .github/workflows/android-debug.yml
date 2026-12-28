@@ -16,6 +16,7 @@ on:
       - main
       - codex/0.4.0-hotfixes
       - codex/0.4.2-ledger
+      - codex/abi-download
 
 permissions:
   contents: write

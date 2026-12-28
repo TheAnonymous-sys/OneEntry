@@ -165,6 +165,7 @@ class MainActivity : FlutterActivity() {
                         mapOf(
                             "name" to (info.versionName ?: "unknown"),
                             "build" to buildNumber,
+                            "abis" to Build.SUPPORTED_ABIS.toList(),
                         ),
                     )
                 }

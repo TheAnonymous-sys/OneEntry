@@ -4,7 +4,13 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 class AppVersionInfo {
-  const AppVersionInfo({required this.name, required this.build});
+  const AppVersionInfo({
+    required this.name,
+    required this.build,
+    this.abis = const [],
+  });
+
+  final List<String> abis;
 
   final String name;
   final int build;
@@ -19,6 +25,7 @@ class GitHubReleaseInfo {
     required this.tag,
     this.versionName,
     this.notes,
+    this.downloads = const {},
   });
 
   final int build;
@@ -26,6 +33,14 @@ class GitHubReleaseInfo {
   final String tag;
   final String? versionName;
   final String? notes;
+  final Map<String, String> downloads;
+
+  String? preferredAbi(List<String> supported) {
+    for (final abi in supported) {
+      if (downloads.containsKey(abi)) return abi;
+    }
+    return null;
+  }
 
   String get label {
     if (versionName == null) return 'Build $build';
@@ -45,7 +60,12 @@ abstract final class AppInfoService {
       final String? name = value?['name'] as String?;
       final int? rawBuild = (value?['build'] as num?)?.toInt();
       if (name == null || rawBuild == null) return null;
-      return AppVersionInfo(name: name, build: normalizeBuildNumber(rawBuild));
+      final abis = value?['abis'];
+      return AppVersionInfo(
+        name: name,
+        build: normalizeBuildNumber(rawBuild),
+        abis: abis is List ? abis.whereType<String>().toList() : const [],
+      );
     } on Object {
       return null;
     }
@@ -149,6 +169,28 @@ abstract final class UpdateService {
     if (build == null && versionName == null) {
       throw const FormatException('发布信息中没有版本号或构建号');
     }
+    final downloads = <String, String>{};
+    final assets = json['assets'];
+    if (assets is List &&
+        versionName != null &&
+        RegExp(r'^[A-Za-z0-9_-][A-Za-z0-9._+-]*$').hasMatch(tag) &&
+        json['draft'] != true &&
+        json['prerelease'] != true) {
+      for (final abi in ['arm64-v8a', 'armeabi-v7a', 'x86_64']) {
+        final name = 'OneEntry-v$versionName-$abi-release.apk';
+        final url =
+            'https://github.com/TheAnonymous-sys/OneEntry/releases/download/$tag/$name';
+        for (final asset in assets) {
+          if (asset is Map &&
+              asset['name'] == name &&
+              asset['state'] == 'uploaded' &&
+              asset['browser_download_url'] == url) {
+            downloads[abi] = url;
+            break;
+          }
+        }
+      }
+    }
     final String rawUrl = json['html_url'] as String? ?? '';
     final Uri? uri = Uri.tryParse(rawUrl);
     final List<String> segments = uri?.pathSegments ?? const <String>[];
@@ -163,6 +205,7 @@ abstract final class UpdateService {
       releaseUrl: safeUrl ? rawUrl : releasesUrl,
       tag: tag,
       versionName: versionName,
+      downloads: downloads,
       notes: body.trim().isEmpty ? null : body.trim(),
     );
   }

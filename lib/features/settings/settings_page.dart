@@ -577,6 +577,8 @@ class _SettingsPageState extends State<SettingsPage>
     required GitHubReleaseInfo latest,
   }) async {
     final String notes = _releaseNotes(latest.notes);
+    final abi = latest.preferredAbi(current?.abis ?? const []);
+    final download = latest.downloads[abi];
     await showDialog<void>(
       context: context,
       builder: (BuildContext dialogContext) => AlertDialog(
@@ -589,6 +591,7 @@ class _SettingsPageState extends State<SettingsPage>
               Text('当前版本：${current?.label ?? '无法读取'}'),
               const SizedBox(height: 6),
               Text('最新版本：${latest.label}'),
+              if (download != null) Text('安装包：$abi'),
               if (notes.isNotEmpty) ...<Widget>[
                 const SizedBox(height: 16),
                 const Text(
@@ -606,12 +609,21 @@ class _SettingsPageState extends State<SettingsPage>
             onPressed: () => Navigator.pop(dialogContext),
             child: const Text('稍后再说'),
           ),
+          if (download != null)
+            TextButton(
+              onPressed: () => _openRelease(latest.releaseUrl),
+              child: const Text('发布页'),
+            ),
           FilledButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(dialogContext);
-              _openRelease(latest.releaseUrl);
+              if (download != null &&
+                  await AppInfoService.openReleaseUrl(download)) {
+                return;
+              }
+              if (mounted) await _openRelease(latest.releaseUrl);
             },
-            child: const Text('打开发布页'),
+            child: Text(download == null ? '打开发布页' : '下载 APK'),
           ),
         ],
       ),
