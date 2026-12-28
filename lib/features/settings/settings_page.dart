@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostics_page.dart';
 import 'repair_details.dart';
@@ -294,37 +293,17 @@ class _SettingsPageState extends State<SettingsPage>
                       value: widget.controller.dailyReminderEnabled,
                       onChanged: _toggleDailyReminder,
                     ),
-                    if (widget.controller.dailyReminderEnabled)
+                    ListTile(
+                      title: const Text('提醒时间'),
+                      trailing: Text('$_reminderTime  ›'),
+                      onTap: _timeOptions,
+                    ),
+                    if (_missing.isNotEmpty)
                       ListTile(
-                        title: const Text('提醒时间'),
-                        trailing: Text(
-                          '${widget.controller.dailyReminderHour.toString().padLeft(2, '0')}:${widget.controller.dailyReminderMinute.toString().padLeft(2, '0')}  ›',
-                        ),
-                        onTap: _pickReminderTime,
-                      ),
-                    if (_needsGuide)
-                      ListTile(
-                        title: const Text('提醒权限引导'),
-                        subtitle: Text(_missing.join('、')),
-                        trailing: const Icon(Icons.chevron_right),
+                        title: const Text('提醒所需权限'),
+                        subtitle: Text('待开启：${_missing.join('、')}。不需要提醒可不授权。'),
+                        trailing: const Icon(Icons.open_in_new),
                         onTap: _showReminderGuide,
-                      ),
-                    if (widget.controller.dailyReminderEnabled &&
-                        _dailyReminderStatus != null)
-                      SwitchListTile(
-                        title: const Text('使用系统闹钟'),
-                        subtitle: const Text('提高提醒准时性，可能在手机上显示为下一次闹钟。'),
-                        value: _dailyReminderStatus!.useAlarmClock,
-                        onChanged: _toggleAlarmClock,
-                      ),
-                    if (widget.controller.dailyReminderEnabled &&
-                        (_dailyReminderStatus?.error != null ||
-                            _dailyReminderStatus?.count == 0))
-                      ListTile(
-                        title: const Text('重新安排提醒'),
-                        onTap: () => NotificationService.scheduleRecurringCheck(
-                          refresh: true,
-                        ),
                       ),
                   ],
                 ),
@@ -738,7 +717,7 @@ class _SettingsPageState extends State<SettingsPage>
       if (status.nextAt != null && status.count == 1)
         '每天重复 · $mode · 下次计划 ${_formatSnapshotTime(status.nextAt!)}'
       else if (status.error == null)
-        '未找到有效计划，请重新安排提醒',
+        '未找到计划，点「提醒时间」重新安排',
     ].join('；');
   }
 
@@ -826,23 +805,16 @@ class _SettingsPageState extends State<SettingsPage>
     }
   }
 
+  int _statusRequest = 0;
   Future<void> _refreshReminderStatus() async {
+    final request = ++_statusRequest;
     try {
       final DailyReminderStatus status =
           await NotificationService.dailyReminderStatus();
-      final reviewed =
-          status.manualBackground &&
-          (await SharedPreferences.getInstance()).getBool(
-                'reminder.vendorReviewed',
-              ) ==
-              true;
-      if (mounted)
-        setState(() {
-          _dailyReminderStatus = status;
-          _vendorChecked = reviewed;
-        });
+      if (mounted && request == _statusRequest)
+        setState(() => _dailyReminderStatus = status);
     } on Object {
-      if (mounted) {
+      if (mounted && request == _statusRequest) {
         setState(
           () => _dailyReminderStatus = const DailyReminderStatus(
             error: '无法读取提醒状态',
@@ -886,18 +858,36 @@ class _SettingsPageState extends State<SettingsPage>
     await _refreshReminderStatus();
   }
 
-  bool _vendorChecked = false;
   List<String> get _missing => [
-    if (_dailyReminderStatus?.enabled == false) '允许通知',
+    if (_dailyReminderStatus?.enabled == false) '通知',
     if (_exactAlarmAllowed == false) '闹钟与提醒',
-    if (_dailyReminderStatus?.restricted == true)
-      '解除后台限制'
-    else if (_dailyReminderStatus?.manualBackground == true && !_vendorChecked)
-      '核对自启动与后台耗电',
+    if (_dailyReminderStatus?.restricted == true) '后台运行',
   ];
-  bool get _needsGuide => _missing.isNotEmpty;
 
   Future<void> _showReminderGuide() async {
+    try {
+      if (_dailyReminderStatus?.enabled == false) {
+        await NotificationService.openSettings();
+      } else if (_exactAlarmAllowed == false) {
+        await _requestExactAlarmPermission();
+      } else if (_dailyReminderStatus?.restricted == true) {
+        await NotificationService.openAppDetails();
+      }
+    } on Object {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('请在手机设置中打开一笔的应用信息')));
+    }
+  }
+
+  String get _reminderTime {
+    final c = widget.controller;
+    return '${c.dailyReminderHour.toString().padLeft(2, '0')}:${c.dailyReminderMinute.toString().padLeft(2, '0')}';
+  }
+
+  Future<void> _timeOptions() async {
+    final status = _dailyReminderStatus;
     final choice = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
@@ -907,63 +897,54 @@ class _SettingsPageState extends State<SettingsPage>
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                title: Text(
-                  '提醒权限引导',
-                  style: Theme.of(sheet).textTheme.titleLarge,
-                ),
+                title: const Text('选择时间'),
+                trailing: Text('$_reminderTime  ›'),
+                onTap: () => Navigator.pop(sheet, 'time'),
               ),
-              if (_dailyReminderStatus?.enabled == false)
-                ListTile(
-                  title: const Text('允许通知'),
-                  subtitle: const Text('开启一笔通知和「记账提醒」渠道'),
-                  trailing: const Icon(Icons.open_in_new),
-                  onTap: () => Navigator.pop(sheet, 'notify'),
+              if (status != null && _exactAlarmAllowed == true)
+                SwitchListTile(
+                  title: const Text('使用系统闹钟'),
+                  subtitle: const Text('手机可能将记账提醒显示为下一次闹钟。'),
+                  value: status.useAlarmClock,
+                  onChanged: (v) =>
+                      Navigator.pop(sheet, v ? 'clock' : 'ordinary'),
                 ),
-              if (_exactAlarmAllowed == false)
+              if (widget.controller.dailyReminderEnabled &&
+                  (status?.error != null || status?.count == 0))
                 ListTile(
-                  title: const Text('允许闹钟与提醒'),
-                  subtitle: const Text('可选。未授权时普通提醒可能延迟。'),
-                  trailing: const Icon(Icons.open_in_new),
-                  onTap: () => Navigator.pop(sheet, 'alarm'),
+                  title: const Text('重新安排提醒'),
+                  onTap: () => Navigator.pop(sheet, 'retry'),
                 ),
-              if (_dailyReminderStatus?.restricted == true ||
-                  (_dailyReminderStatus?.manualBackground == true &&
-                      !_vendorChecked))
+              if (status?.manualBackground == true)
                 ListTile(
                   title: const Text('后台运行设置'),
-                  subtitle: const Text(
-                    '在应用信息中检查电池限制。vivo 手机还需手动核对「自启动」和「后台耗电管理」，允许后台运行可能增加耗电。一笔无法读取厂商开关。',
-                  ),
+                  subtitle: const Text('若提醒延迟，可核对自启动和后台耗电。'),
                   trailing: const Icon(Icons.open_in_new),
-                  onTap: () => Navigator.pop(sheet, 'app'),
+                  onTap: () => Navigator.pop(sheet, 'background'),
                 ),
-              if (_dailyReminderStatus?.manualBackground == true &&
-                  !_vendorChecked)
-                TextButton(
-                  onPressed: () => Navigator.pop(sheet, 'done'),
-                  child: const Text('已核对自启动和后台耗电'),
-                ),
-              const SizedBox(height: 12),
             ],
           ),
         ),
       ),
     );
     if (!mounted || choice == null) return;
-    try {
-      if (choice == 'notify') await NotificationService.openSettings();
-      if (choice == 'alarm') await _requestExactAlarmPermission();
-      if (choice == 'app') await NotificationService.openAppDetails();
-      if (choice == 'done') {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setBool('reminder.vendorReviewed', true);
-        if (mounted) setState(() => _vendorChecked = true);
-      }
-    } on Object {
-      if (mounted)
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('请在手机设置中打开一笔的应用信息')));
+    switch (choice) {
+      case 'time':
+        await _pickReminderTime();
+      case 'clock':
+      case 'ordinary':
+        await _toggleAlarmClock(choice == 'clock');
+      case 'retry':
+        await NotificationService.scheduleRecurringCheck(refresh: true);
+      case 'background':
+        try {
+          await NotificationService.openAppDetails();
+        } on Object {
+          if (mounted)
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(const SnackBar(content: Text('请在手机设置中打开一笔的应用信息')));
+        }
     }
   }
 
@@ -992,7 +973,7 @@ class _SettingsPageState extends State<SettingsPage>
     );
     if (selected == null) return;
     await _applyDailyReminder(
-      enabled: true,
+      enabled: widget.controller.dailyReminderEnabled,
       hour: selected.hour,
       minute: selected.minute,
     );

@@ -35,20 +35,20 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var exact = false;
+    var allowed = true;
     final log = <String>[];
     final scheduled = <int, Map>{};
     messenger.setMockMethodCallHandler(device, (call) async {
       log.add(call.method);
       if (call.method == 'systemTimeZone') return 'Asia/Shanghai';
       if (call.method == 'notificationDiagnostics')
-        return {'active': {}, 'restricted': false};
+        return {'active': {}, 'restricted': false, 'manualBackground': true};
       return null;
     });
     messenger.setMockMethodCallHandler(plugin, (call) async {
       log.add(call.method);
-      if (call.method == 'initialize' ||
-          call.method == 'areNotificationsEnabled')
-        return true;
+      if (call.method == 'initialize') return true;
+      if (call.method == 'areNotificationsEnabled') return allowed;
       if (call.method == 'getNotificationChannels') return [];
       if (call.method == 'canScheduleExactNotifications') return exact;
       if (call.method == 'pendingNotificationRequests')
@@ -73,6 +73,9 @@ void main() {
       MaterialApp(home: SettingsPage(controller: controller)),
     );
     await tester.pumpAndSettle();
+    expect(find.text('提醒时间'), findsOneWidget);
+    expect(find.text('使用系统闹钟'), findsNothing);
+    expect(find.textContaining('不需要提醒可不授权'), findsOneWidget);
     await tester.tap(find.text('每日记账提醒'));
     await tester.pumpAndSettle();
 
@@ -89,12 +92,30 @@ void main() {
     expect(find.text('通知与锁屏测试'), findsNothing);
     expect(find.text('添加到系统日历'), findsNothing);
     expect(find.text('高级提醒设置'), findsNothing);
-    expect(find.text('提醒权限引导'), findsOneWidget);
+    expect(find.text('提醒所需权限'), findsOneWidget);
     expect(controller.dailyReminderEnabled, isTrue);
+    final alarmGuide = find.text('提醒所需权限');
+    await tester.ensureVisible(alarmGuide);
+    await tester.pumpAndSettle();
+    await tester.tap(alarmGuide);
+    await tester.pumpAndSettle();
+    expect(log.any((method) => method.startsWith('requestExact')), isTrue);
     exact = true;
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
-    expect(find.text('提醒权限引导'), findsNothing);
+    expect(find.text('提醒所需权限'), findsNothing);
+    expect(find.text('使用系统闹钟'), findsNothing);
+    expect(find.text('提醒时间'), findsOneWidget);
+    allowed = false;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    final guide = find.text('提醒所需权限');
+    await tester.ensureVisible(guide);
+    await tester.pumpAndSettle();
+    await tester.tap(guide);
+    await tester.pumpAndSettle();
+    expect(log, contains('openNotificationSettings'));
   });
 }
