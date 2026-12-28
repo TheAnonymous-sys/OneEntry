@@ -27,7 +27,11 @@ void main() {
       throw UnsupportedError(call.method);
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-    await tester.pumpWidget(const MaterialApp(home: ReminderTracePage()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: ReminderTracePage())),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(find.text(lines), findsOneWidget);
     lines = '16:30:00.350  每日 · 通知提交已返回';

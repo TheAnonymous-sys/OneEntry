@@ -92,7 +92,7 @@ jobs:
         run: flutter test --no-pub
 
       - name: Configure stable release signing when secrets are available
-        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/abi-download'
         shell: bash
         env:
           ONEENTRY_KEYSTORE_BASE64: ${{ secrets.ONEENTRY_KEYSTORE_BASE64 }}
@@ -114,7 +114,7 @@ jobs:
           fi
 
       - name: Require signing for stable distribution
-        if: env.RELEASE_IS_PRERELEASE == 'false'
+        if: env.RELEASE_IS_PRERELEASE == 'false' || github.ref == 'refs/heads/codex/abi-download'
         run: test "$BUILD_MODE" = release
 
       - name: Prepare local reminder status and opt-in diagnostics
@@ -136,7 +136,7 @@ jobs:
           done
 
       - name: Verify stable APKs against the previous release
-        if: env.RELEASE_IS_PRERELEASE == 'false'
+        if: env.RELEASE_IS_PRERELEASE == 'false' || github.ref == 'refs/heads/codex/abi-download'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -179,7 +179,7 @@ jobs:
           done
 
       - name: Upload split APK artifacts
-        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+        if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/abi-download'
         uses: actions/upload-artifact@v4
         with:
           name: OneEntry-${{ env.BUILD_MODE }}-split-apks

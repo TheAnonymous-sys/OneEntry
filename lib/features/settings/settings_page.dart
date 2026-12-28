@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostics_page.dart';
-import 'reminder_trace.dart';
+import 'repair_details.dart';
 
 import '../../data/ledger_controller.dart';
 import '../../data/ledger_repository.dart';
@@ -102,39 +102,65 @@ class _DataHealthPageState extends State<_DataHealthPage> {
           label: Text(_running ? '正在检查…' : '立即检查'),
         ),
         const SizedBox(height: 12),
-        const Text(
-          '能够唯一确定的异常会自动修复；荷包归属等证据不足的问题只会列出，不会自动挪动余额。',
-          style: TextStyle(fontSize: 12, color: Color(0xFF8A9099)),
-        ),
-        const SizedBox(height: 16),
-        if (_records.isEmpty)
-          const Center(child: Text('还没有修复或核对记录'))
-        else
-          ..._records.map(
-            (DataRepairRecord record) => Card(
-              child: ListTile(
-                leading: Icon(
-                  record.severity == 'fixed'
-                      ? Icons.check_circle_outline
-                      : Icons.warning_amber_rounded,
-                  color: record.severity == 'fixed'
-                      ? Theme.of(context).colorScheme.primary
-                      : AppTheme.expense,
-                ),
-                title: Text(
-                  record.entityType == 'account'
-                      ? '${widget.controller.accounts.where((a) => a.id.toString() == record.entityId).firstOrNull?.name ?? "历史账户"} · ${record.reason}'
-                      : record.reason,
-                ),
-                subtitle: Text(
-                  '${record.severity == 'fixed' ? '已自动修复' : '检查时需核对'} · ${record.createdAt.toLocal()}',
-                ),
+        const Text('检查只使用本机账本，不会向银行查询余额。能确定的错误会自动修复，建议先备份。'),
+        ExpansionTile(
+          title: const Text('检查哪些内容？'),
+          children: const [
+            ListTile(
+              title: Text('账户与流水'),
+              subtitle: Text(
+                '按期初余额、收支、转账及余额调整推算余额。检查付款明细是否完整、合计是否一致。涉及导入历史或不符合账户约束时保留原余额。',
               ),
             ),
+            ListTile(
+              title: Text('成员与荷包'),
+              subtitle: Text('核对账户总额与公共资金、成员荷包之和，检查历史删除记录。归档成员的剩余荷包会转回公共资金。'),
+            ),
+            ListTile(
+              title: Text('预算与数据关联'),
+              subtitle: Text('比较分类预算与月总额，检查孤立记录和转账角色。转账中不适用的成员角色会被清理。'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const Text('最近一次检查', style: TextStyle(fontWeight: FontWeight.bold)),
+        if (!_records.any((r) => r.latest))
+          const ListTile(
+            title: Text('暂无本次记录'),
+            subtitle: Text('点击「立即检查」可重新核对当前账本。'),
+          ),
+        ..._records.where((r) => r.latest).map(_recordTile),
+        if (_records.any((r) => !r.latest))
+          ExpansionTile(
+            title: const Text('历史记录'),
+            subtitle: const Text('仅供回顾，重复项只保留最近一次'),
+            children: _records
+                .where((r) => !r.latest)
+                .map(_recordTile)
+                .toList(),
           ),
       ],
     ),
   );
+  Widget _recordTile(DataRepairRecord r) {
+    final fixed = r.severity == 'fixed';
+    return Card(
+      child: ListTile(
+        leading: Icon(
+          fixed ? Icons.check_circle_outline : Icons.info_outline,
+          color: fixed ? Theme.of(context).colorScheme.primary : Colors.orange,
+        ),
+        title: Text(repairTitle(r, widget.controller)),
+        subtitle: Text(
+          '${fixed ? '已自动修复' : '需核对'} · ${r.createdAt.toLocal().toString().substring(0, 16)}',
+        ),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _running
+            ? null
+            : () => showRepairDetails(context, widget.controller, r),
+      ),
+    );
+  }
 }
 
 class _SettingsPageState extends State<SettingsPage>
@@ -210,6 +236,32 @@ class _SettingsPageState extends State<SettingsPage>
                         ),
                       ),
                     ),
+                    ListTile(
+                      title: const Text('周期账目管理'),
+                      subtitle: const Text('管理重复收支与定期荷包分配'),
+                      trailing: Text(
+                        '${widget.controller.recurringRules.length + widget.controller.walletAllowances.length} 笔  ›',
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              RecurringRulesPage(controller: widget.controller),
+                        ),
+                      ),
+                    ),
+                    ValueListenableBuilder<QuickEntryMode>(
+                      valueListenable: QuickEntryBar.instance.mode,
+                      builder: (context, mode, child) => ListTile(
+                        title: const Text('常驻快捷记账'),
+                        subtitle: Text(switch (mode) {
+                          QuickEntryMode.off => '已关闭 · 从通知栏快速记一笔',
+                          QuickEntryMode.shortcut => '仅显示记账入口',
+                          QuickEntryMode.amounts => '显示记账入口和当日公开收支',
+                        }),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickQuickEntry(mode),
+                      ),
+                    ),
                   ],
                 ),
                 _Section(
@@ -229,76 +281,30 @@ class _SettingsPageState extends State<SettingsPage>
                         ),
                         onTap: _pickReminderTime,
                       ),
-                    ListTile(
-                      title: const Text('添加到系统日历'),
-                      subtitle: const Text('由日历独立提醒，可在一笔关闭时使用'),
-                      trailing: const Icon(Icons.calendar_month_outlined),
-                      onTap: _openCalendarDraft,
-                    ),
-                    ValueListenableBuilder<QuickEntryMode>(
-                      valueListenable: QuickEntryBar.instance.mode,
-                      builder: (context, mode, child) => ListTile(
-                        title: const Text('常驻快捷记账'),
-                        subtitle: Text(switch (mode) {
-                          QuickEntryMode.off => '已关闭 · 从通知栏快速记一笔',
-                          QuickEntryMode.shortcut => '仅显示记账入口',
-                          QuickEntryMode.amounts => '显示记账入口和当日公开收支',
-                        }),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _pickQuickEntry(mode),
-                      ),
-                    ),
-                    ListTile(
-                      title: const Text('提醒权限指南'),
-                      subtitle: const Text('通知、自启动与后台耗电设置'),
-                      trailing: const Icon(Icons.help_outline),
-                      onTap: _showReminderGuide,
-                    ),
-                    ExpansionTile(
-                      title: const Text('高级提醒设置'),
-                      children: [
-                        ListTile(
-                          title: const Text('通知与锁屏测试'),
-                          subtitle: Text(_probeSubtitle()),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: _diagnose,
-                        ),
-                        if (const bool.fromEnvironment('ONEENTRY_TRACE'))
-                          ListTile(
-                            title: const Text('提醒日志'),
-                            subtitle: const Text('查看闹钟回调、通知提交和应用打开时间'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: _openTrace,
-                          ),
-                      ],
-                    ),
-                    SwitchListTile(
-                      title: const Text('系统闹钟模式（实验）'),
-                      subtitle: const Text('仅用于每日提醒和新测试。可能显示为手机的下一次闹钟，并增加耗电。'),
-                      value: _dailyReminderStatus?.useAlarmClock ?? false,
-                      onChanged: _dailyReminderStatus == null
-                          ? null
-                          : _toggleAlarmClock,
-                    ),
-                    if (_exactAlarmAllowed == false)
+                    if (_needsGuide)
                       ListTile(
-                        title: const Text('提升提醒准时性（可选）'),
-                        subtitle: const Text('当前使用普通闹钟，系统可能延迟'),
-                        onTap: _requestExactAlarmPermission,
+                        title: const Text('提醒权限引导'),
+                        subtitle: Text(_missing.join('、')),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: _showReminderGuide,
                       ),
-                    ListTile(
-                      title: const Text('周期账目管理'),
-                      subtitle: const Text('按天、周、月或年管理重复账目'),
-                      trailing: Text(
-                        '${widget.controller.recurringRules.length + widget.controller.walletAllowances.length} 笔  ›',
+                    if (widget.controller.dailyReminderEnabled &&
+                        _dailyReminderStatus != null)
+                      SwitchListTile(
+                        title: const Text('使用系统闹钟'),
+                        subtitle: const Text('提高提醒准时性，可能在手机上显示为下一次闹钟。'),
+                        value: _dailyReminderStatus!.useAlarmClock,
+                        onChanged: _toggleAlarmClock,
                       ),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              RecurringRulesPage(controller: widget.controller),
+                    if (widget.controller.dailyReminderEnabled &&
+                        (_dailyReminderStatus?.error != null ||
+                            _dailyReminderStatus?.count == 0))
+                      ListTile(
+                        title: const Text('重新安排提醒'),
+                        onTap: () => NotificationService.scheduleRecurringCheck(
+                          refresh: true,
                         ),
                       ),
-                    ),
                   ],
                 ),
                 _Section(
@@ -366,7 +372,7 @@ class _SettingsPageState extends State<SettingsPage>
                   ],
                 ),
                 _Section(
-                  title: '数据',
+                  title: '备份与恢复',
                   children: <Widget>[
                     ListTile(
                       title: const Text('数据快照'),
@@ -384,17 +390,6 @@ class _SettingsPageState extends State<SettingsPage>
                       ),
                     ),
                     ListTile(
-                      title: const Text('数据检查与修复'),
-                      subtitle: const Text('检查资金、流水、角色和外键一致性'),
-                      trailing: const Icon(Icons.health_and_safety_outlined),
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              _DataHealthPage(controller: widget.controller),
-                        ),
-                      ),
-                    ),
-                    ListTile(
                       title: const Text('数据导出'),
                       subtitle: Text(_backupSummary()),
                       trailing: const Icon(Icons.chevron_right),
@@ -406,6 +401,45 @@ class _SettingsPageState extends State<SettingsPage>
                       trailing: const Icon(Icons.chevron_right),
                       onTap: _importBackup,
                     ),
+                  ],
+                ),
+                _Section(
+                  title: '检查与诊断',
+                  children: <Widget>[
+                    ListTile(
+                      title: const Text('数据检查与修复'),
+                      subtitle: const Text('检查资金、流水、角色和外键一致性'),
+                      trailing: const Icon(Icons.health_and_safety_outlined),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) =>
+                              _DataHealthPage(controller: widget.controller),
+                        ),
+                      ),
+                    ),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: DiagnosticLog.active,
+                      builder: (context, active, _) => ListTile(
+                        leading: const Icon(Icons.bug_report_outlined),
+                        title: const Text('诊断日志'),
+                        subtitle: Text(
+                          active ? '正在记录操作 · 查看或清除' : '操作与提醒记录 · 仅保存在本机',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => DiagnosticsPage(
+                              buildNumber: _appVersion?.build,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                _Section(
+                  title: '重置',
+                  children: <Widget>[
                     ListTile(
                       title: const Text(
                         '清除全部数据',
@@ -421,7 +455,7 @@ class _SettingsPageState extends State<SettingsPage>
                   ],
                 ),
                 _Section(
-                  title: '关于',
+                  title: '关于与更新',
                   children: <Widget>[
                     ListTile(
                       leading: ClipRRect(
@@ -441,24 +475,6 @@ class _SettingsPageState extends State<SettingsPage>
                         _appVersion == null
                             ? '正在读取版本…'
                             : '版本 ${_appVersion!.label}',
-                      ),
-                    ),
-                    ValueListenableBuilder<bool>(
-                      valueListenable: DiagnosticLog.active,
-                      builder: (context, active, _) => ListTile(
-                        leading: const Icon(Icons.bug_report_outlined),
-                        title: const Text('诊断日志'),
-                        subtitle: Text(
-                          active ? '正在记录 · 查看或清除' : '已关闭 · 仅在本机临时记录',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) => DiagnosticsPage(
-                              buildNumber: _appVersion?.build,
-                            ),
-                          ),
-                        ),
                       ),
                     ),
                     ListTile(
@@ -701,13 +717,7 @@ class _SettingsPageState extends State<SettingsPage>
       if (status.nextAt != null && status.count == 1)
         '每天重复 · $mode · 下次计划 ${_formatSnapshotTime(status.nextAt!)}'
       else if (status.error == null)
-        '每日计划异常，请在高级提醒设置中重新安排',
-      if (status.submittedAt != null &&
-          (status.observedAt == null ||
-              status.submittedAt!.isAfter(status.observedAt!)))
-        '最近提交 ${_formatSnapshotTime(status.submittedAt!)}（未核实显示）'
-      else if (status.observedAt != null)
-        '上次在通知栏检测到 ${_formatSnapshotTime(status.observedAt!)}',
+        '未找到有效计划，请重新安排提醒',
     ].join('；');
   }
 
@@ -783,133 +793,6 @@ class _SettingsPageState extends State<SettingsPage>
     }
   }
 
-  String _probeSubtitle() {
-    final status = _dailyReminderStatus;
-    if (status == null) return '正在读取提醒状态…';
-    if (status.probeDue == null) {
-      if (status.enabled == false) return '通知已关闭，点此检查权限';
-      if (status.error != null) return status.error!;
-      return '检查权限、立即发送或两分钟后提醒';
-    }
-    final mode = switch (status.probeMode) {
-      'alarmClock' => status.clockConfirmed ? '系统闹钟（已核对）' : '系统闹钟（未核实）',
-      'exactAllowWhileIdle' => '精确闹钟',
-      'inexactAllowWhileIdle' => '普通闹钟',
-      _ => '模式未知',
-    };
-    final scheduled = '$mode · ${_formatSnapshotTime(status.probeDue!)}';
-    if (status.probeObserved != null) {
-      return '$scheduled，${_formatSnapshotTime(status.probeObserved!)} 检测到通知';
-    }
-    if (DateTime.now().isBefore(status.probeDue!) && status.probePending) {
-      return '$scheduled，请锁屏等待';
-    }
-    return status.probePending
-        ? '$scheduled，已过计划时间，插件仍保留任务'
-        : '$scheduled，未检测到通知，可能已被清除';
-  }
-
-  void _openTrace() {
-    final route = MaterialPageRoute<void>(
-      builder: (_) => const ReminderTracePage(),
-    );
-    Navigator.of(context).push(route);
-  }
-
-  Future<void> _diagnose() async {
-    await _refreshReminderStatus();
-    await _refreshExactAlarmAccess();
-    if (!mounted) return;
-    final status = _dailyReminderStatus;
-    final info = [
-      if (status?.enabled == false)
-        '系统通知或提醒渠道已关闭'
-      else if (status?.enabled == true)
-        '通知已开启',
-      if (status?.restricted == true) '系统已限制后台运行',
-      if (_exactAlarmAllowed != null)
-        _exactAlarmAllowed! ? '可用精确闹钟' : '普通闹钟可能延迟',
-      if (status?.useAlarmClock == true && _exactAlarmAllowed == true)
-        '新测试将使用系统闹钟',
-      if (status?.channelLabel != null) status!.channelLabel!,
-      if (status?.error != null) status!.error!,
-    ];
-    final choice = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      builder: (sheet) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                title: const Text('通知与锁屏测试'),
-                subtitle: Text(info.join('，')),
-              ),
-              ListTile(
-                title: const Text('立即发送测试'),
-                subtitle: const Text('检查声音、悬浮和通知栏显示'),
-                onTap: () => Navigator.pop(sheet, 'now'),
-              ),
-              ListTile(
-                title: const Text('两分钟后测试'),
-                subtitle: const Text('锁屏等待，先别清除通知。再打开此页检查结果。重复测试将替换上一次计划。'),
-                onTap: () => Navigator.pop(sheet, 'delay'),
-              ),
-              ListTile(
-                title: const Text('系统通知设置'),
-                onTap: () => Navigator.pop(sheet, 'settings'),
-              ),
-              ListTile(
-                title: const Text('重新安排提醒'),
-                subtitle: const Text('保留时间设置和测试计划'),
-                onTap: () => Navigator.pop(sheet, 'retry'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!mounted || choice == null) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      if (choice == 'settings') {
-        await NotificationService.openSettings();
-        return;
-      }
-      if (choice == 'retry') {
-        await NotificationService.scheduleRecurringCheck(refresh: true);
-        await _refreshReminderStatus();
-        if (!mounted) return;
-        messenger.showSnackBar(
-          SnackBar(content: Text(_dailyReminderStatus?.error ?? '已重新检查提醒计划')),
-        );
-        return;
-      }
-      if (!await NotificationService.requestPermission()) {
-        if (mounted) _showNotificationSettingsMessage();
-        return;
-      }
-      await DiagnosticLog.run(
-        DiagnosticEvent.test,
-        () => NotificationService.test(delayed: choice == 'delay'),
-      );
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(choice == 'delay' ? '测试已安排，请锁屏等待约两分钟' : '已提交通知，请检查通知栏'),
-        ),
-      );
-    } on Object {
-      if (mounted)
-        messenger.showSnackBar(
-          const SnackBar(content: Text('无法执行，请检查系统通知和闹钟权限')),
-        );
-    } finally {
-      if (mounted) await _refreshReminderStatus();
-    }
-  }
-
   Future<void> _refreshSnapshots() async {
     try {
       final List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(
@@ -926,7 +809,17 @@ class _SettingsPageState extends State<SettingsPage>
     try {
       final DailyReminderStatus status =
           await NotificationService.dailyReminderStatus();
-      if (mounted) setState(() => _dailyReminderStatus = status);
+      final reviewed =
+          status.manualBackground &&
+          (await SharedPreferences.getInstance()).getBool(
+                'reminder.vendorReviewed',
+              ) ==
+              true;
+      if (mounted)
+        setState(() {
+          _dailyReminderStatus = status;
+          _vendorChecked = reviewed;
+        });
     } on Object {
       if (mounted) {
         setState(
@@ -960,94 +853,97 @@ class _SettingsPageState extends State<SettingsPage>
     setState(() => _exactAlarmAllowed = exactAlarm);
   }
 
-  Future<void> _openCalendarDraft() async {
-    final c = widget.controller;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay(
-        hour: c.dailyReminderHour,
-        minute: c.dailyReminderMinute,
-      ),
-      helpText: '选择日历提醒时间',
-    );
-    if (!mounted || time == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('在日历中创建记账提醒？'),
-        content: Text(
-          '将打开日历，预填「记账提醒」和每天 ${time.format(context)}。'
-          '请核对「每天重复」和「开始时提醒」后保存，并允许日历发送通知。\n\n'
-          '一笔不会读取日历或写入账目。若选择云端日历，日程可能同步到账号。'
-          '之后请在日历里修改或删除，重复添加或同时开启一笔提醒可能收到多条通知。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('打开日历'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirmed != true) return;
-    final opened = await NotificationService.openDailyCalendarDraft(
-      time.hour,
-      time.minute,
-    );
-    if (!mounted || opened) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('无法打开日历，请手动创建每天 ${time.format(context)} 的日程，设为开始时提醒'),
-      ),
-    );
-  }
-
   Future<void> _toggleDailyReminder(bool enabled) async {
     if (enabled && !await NotificationService.requestPermission()) {
       if (mounted) _showNotificationSettingsMessage();
       await _refreshExactAlarmAccess();
+      await _refreshReminderStatus();
       return;
     }
     await _applyDailyReminder(enabled: enabled);
     await _refreshExactAlarmAccess();
-    if (!enabled || !mounted) return;
-    const key = 'reminder.guide.v1';
-    final prefs = await SharedPreferences.getInstance();
-    if (!mounted || prefs.getBool(key) == true) return;
-    await _showReminderGuide();
-    await prefs.setBool(key, true);
+    await _refreshReminderStatus();
   }
 
+  bool _vendorChecked = false;
+  List<String> get _missing => [
+    if (_dailyReminderStatus?.enabled == false) '允许通知',
+    if (_exactAlarmAllowed == false) '闹钟与提醒',
+    if (_dailyReminderStatus?.restricted == true)
+      '解除后台限制'
+    else if (_dailyReminderStatus?.manualBackground == true && !_vendorChecked)
+      '核对自启动与后台耗电',
+  ];
+  bool get _needsGuide => _missing.isNotEmpty;
+
   Future<void> _showReminderGuide() async {
-    final settings = await showDialog<bool>(
+    final choice = await showModalBottomSheet<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        scrollable: true,
-        title: const Text('让提醒准时出现'),
-        content: const Text(
-          '1. 在系统通知设置中允许一笔发送通知，检查「记账提醒」渠道。\n\n'
-          '2. 如需准时提醒，请允许「闹钟与提醒」。未授权时仍可使用普通提醒，可能延迟。\n\n'
-          '3. 如果只有打开一笔才收到提醒，可在手机设置中搜索「自启动」并允许一笔启动。'
-          '在 vivo 手机上还可将一笔的后台耗电管理设为「允许」，可能增加耗电。\n\n'
-          '仍有漏提醒时，可尝试系统闹钟模式，并在高级提醒设置中进行锁屏测试。',
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  '提醒权限引导',
+                  style: Theme.of(sheet).textTheme.titleLarge,
+                ),
+              ),
+              if (_dailyReminderStatus?.enabled == false)
+                ListTile(
+                  title: const Text('允许通知'),
+                  subtitle: const Text('开启一笔通知和「记账提醒」渠道'),
+                  trailing: const Icon(Icons.open_in_new),
+                  onTap: () => Navigator.pop(sheet, 'notify'),
+                ),
+              if (_exactAlarmAllowed == false)
+                ListTile(
+                  title: const Text('允许闹钟与提醒'),
+                  subtitle: const Text('可选。未授权时普通提醒可能延迟。'),
+                  trailing: const Icon(Icons.open_in_new),
+                  onTap: () => Navigator.pop(sheet, 'alarm'),
+                ),
+              if (_dailyReminderStatus?.restricted == true ||
+                  (_dailyReminderStatus?.manualBackground == true &&
+                      !_vendorChecked))
+                ListTile(
+                  title: const Text('后台运行设置'),
+                  subtitle: const Text(
+                    '在应用信息中检查电池限制。vivo 手机还需手动核对「自启动」和「后台耗电管理」，允许后台运行可能增加耗电。一笔无法读取厂商开关。',
+                  ),
+                  trailing: const Icon(Icons.open_in_new),
+                  onTap: () => Navigator.pop(sheet, 'app'),
+                ),
+              if (_dailyReminderStatus?.manualBackground == true &&
+                  !_vendorChecked)
+                TextButton(
+                  onPressed: () => Navigator.pop(sheet, 'done'),
+                  child: const Text('已核对自启动和后台耗电'),
+                ),
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('通知设置'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('知道了'),
-          ),
-        ],
       ),
     );
-    if (settings == true && mounted) await NotificationService.openSettings();
+    if (!mounted || choice == null) return;
+    try {
+      if (choice == 'notify') await NotificationService.openSettings();
+      if (choice == 'alarm') await _requestExactAlarmPermission();
+      if (choice == 'app') await NotificationService.openAppDetails();
+      if (choice == 'done') {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('reminder.vendorReviewed', true);
+        if (mounted) setState(() => _vendorChecked = true);
+      }
+    } on Object {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('请在手机设置中打开一笔的应用信息')));
+    }
   }
 
   Future<void> _applyDailyReminder({
@@ -1087,12 +983,6 @@ class _SettingsPageState extends State<SettingsPage>
       await NotificationService.openExactAlarmSettings();
       await NotificationService.scheduleRecurringCheck(refresh: true);
       await _refreshExactAlarmAccess();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(_exactAlarmAllowed == true ? '已获得精确闹钟权限' : '将继续使用普通闹钟'),
-        ),
-      );
     } on Object {
       if (mounted)
         ScaffoldMessenger.of(

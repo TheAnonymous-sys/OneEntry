@@ -95,6 +95,11 @@ void main() {
 
     expect(first.warnings, greaterThanOrEqualTo(1));
     expect(second.fixed, 0);
+    expect(second.warnings, first.warnings);
+    expect(
+      second.records.where((r) => r.latest && r.severity == 'warning'),
+      hasLength(second.warnings),
+    );
     expect((await repository.dataRepairRecords()).length, recordCount);
     expect(after.memberWallets[memberId], 70);
     expect(after.commonFund, 251);

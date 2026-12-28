@@ -35,6 +35,7 @@ class BudgetMonthData {
 
 class DataRepairRecord {
   const DataRepairRecord({
+    this.latest = true,
     required this.severity,
     required this.issueCode,
     required this.entityType,
@@ -45,6 +46,7 @@ class DataRepairRecord {
     required this.after,
     required this.createdAt,
   });
+  final bool latest;
   final String severity;
   final String issueCode;
   final String entityType;
@@ -202,21 +204,34 @@ class LedgerRepository {
         }) async {
           final String beforeJson = jsonEncode(before);
           final String fingerprint = '$code|$entityType|$entityId|$beforeJson';
-          final int inserted = await txn
-              .insert('data_repair_records', <String, Object?>{
-                'run_id': runId,
-                'fingerprint': fingerprint,
-                'severity': severity,
-                'issue_code': code,
-                'entity_type': entityType,
-                'entity_id': entityId,
-                'action': action,
-                'reason': reason,
-                'before_json': before == null ? null : beforeJson,
-                'after_json': after == null ? null : jsonEncode(after),
-                'created_at': DateTime.now().millisecondsSinceEpoch,
-              }, conflictAlgorithm: ConflictAlgorithm.ignore);
-          if (inserted <= 0) return;
+          final values = <String, Object?>{
+            'run_id': runId,
+            'fingerprint': fingerprint,
+            'severity': severity,
+            'issue_code': code,
+            'entity_type': entityType,
+            'entity_id': entityId,
+            'action': action,
+            'reason': reason,
+            'before_json': before == null ? null : beforeJson,
+            'after_json': after == null ? null : jsonEncode(after),
+            'created_at': DateTime.now().millisecondsSinceEpoch,
+          };
+          // Keep one row per fingerprint while counting recurring findings on each run.
+          final updated = await txn.update(
+            'data_repair_records',
+            values,
+            where: 'fingerprint = ? AND run_id <> ?',
+            whereArgs: [fingerprint, runId],
+          );
+          if (updated == 0) {
+            final inserted = await txn.insert(
+              'data_repair_records',
+              values,
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+            if (inserted <= 0) return;
+          }
           if (severity == 'fixed') {
             fixed++;
           } else {
@@ -635,13 +650,14 @@ class LedgerRepository {
 
   Future<List<DataRepairRecord>> dataRepairRecords() async {
     final Database db = await _appDatabase.database;
-    final List<Map<String, Object?>> rows = await db.query(
-      'data_repair_records',
-      orderBy: 'created_at DESC, id DESC',
-    );
+    final rows = await db.rawQuery('''
+      SELECT r.*, r.run_id = (SELECT MAX(id) FROM data_repair_runs WHERE status = 'completed') AS latest
+      FROM data_repair_records r ORDER BY r.created_at DESC, r.id DESC
+    ''');
     return rows
         .map(
           (Map<String, Object?> row) => DataRepairRecord(
+            latest: row['latest'] == 1,
             severity: row['severity'] as String,
             issueCode: row['issue_code'] as String,
             entityType: row['entity_type'] as String,
