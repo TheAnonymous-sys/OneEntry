@@ -6,6 +6,42 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('UpdateService', () {
+    test('按设备偏好匹配同一稳定版的已上传 APK，忽略错误来源和标签', () {
+      const base =
+          'https://github.com/TheAnonymous-sys/OneEntry/releases/download';
+      Map<String, String> asset(String abi, String prefix) {
+        final name = 'OneEntry-v0.4.3-$abi-release.apk';
+        return {
+          'name': name,
+          'state': 'uploaded',
+          'browser_download_url': '$prefix/$name',
+        };
+      }
+
+      final data = <String, Object?>{
+        'tag_name': 'release-build-105',
+        'body': 'Version: 0.4.3',
+        'assets': [
+          asset('armeabi-v7a', '$base/release-build-105'),
+          asset('arm64-v8a', '$base/release-build-105'),
+          asset('x86_64', '$base/release-build-104'),
+          asset('x86_64', 'https://example.org/release-build-105'),
+        ],
+      };
+      final release = UpdateService.parseRelease(data);
+      final abi = release.preferredAbi(['arm64-v8a', 'armeabi-v7a']);
+      expect(abi, 'arm64-v8a');
+      expect(
+        release.downloads[abi],
+        '$base/release-build-105/OneEntry-v0.4.3-arm64-v8a-release.apk',
+      );
+      expect(release.preferredAbi(['armeabi-v7a']), 'armeabi-v7a');
+      expect(release.preferredAbi(['x86_64']), isNull);
+      expect(release.preferredAbi([]), isNull);
+      data['prerelease'] = true;
+      expect(UpdateService.parseRelease(data).downloads, isEmpty);
+    });
+
     test('从发布标签读取构建号', () {
       final GitHubReleaseInfo
       release = UpdateService.parseRelease(<String, Object?>{

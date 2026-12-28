@@ -41,6 +41,14 @@ class MainActivity : FlutterActivity() {
                     val opened = start != null && openDailyCalendarDraft(start)
                     result.success(opened)
                 }
+                "openAppDetails" -> {
+                    try {
+                        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                        result.success(null)
+                    } catch (e: Exception) {
+                        result.error("unavailable", "App details unavailable", null)
+                    }
+                }
                 "openNotificationSettings" -> {
                     openNotificationSettings()
                     result.success(null)
@@ -62,6 +70,7 @@ class MainActivity : FlutterActivity() {
                     val submitted = getSharedPreferences("oneentry_delivery", MODE_PRIVATE)
                         .getLong("submitted", 0L)
                     result.success(mapOf("active" to active, "restricted" to restricted,
+                        "manualBackground" to (Build.MANUFACTURER.equals("vivo", true) || Build.BRAND.equals("iQOO", true)),
                         "submitted" to submitted))
                 }
                 else -> result.notImplemented()
@@ -165,6 +174,7 @@ class MainActivity : FlutterActivity() {
                         mapOf(
                             "name" to (info.versionName ?: "unknown"),
                             "build" to buildNumber,
+                            "abis" to Build.SUPPORTED_ABIS.toList(),
                         ),
                     )
                 }

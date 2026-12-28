@@ -155,6 +155,12 @@ class LedgerController extends ChangeNotifier {
 
   Future<String> databasePath() => _repository.databasePath();
 
+  Future<List<BalanceReview>> balanceReviews() => _repository.balanceReviews();
+  Future<void> changeBalanceBase(
+    BalanceReview review, {
+    required bool remove,
+  }) => _repository.changeBalanceBase(review, remove: remove);
+
   Future<DataHealthReport> runDataHealthCheck() async {
     final DataHealthReport report = await DiagnosticLog.run(
       DiagnosticEvent.runDataHealthCheck,

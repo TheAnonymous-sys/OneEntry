@@ -34,6 +34,7 @@ void main() {
     const plugin = MethodChannel('dexterous.com/flutter/local_notifications');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var exact = false;
     final log = <String>[];
     final scheduled = <int, Map>{};
     messenger.setMockMethodCallHandler(device, (call) async {
@@ -49,7 +50,7 @@ void main() {
           call.method == 'areNotificationsEnabled')
         return true;
       if (call.method == 'getNotificationChannels') return [];
-      if (call.method == 'canScheduleExactNotifications') return false;
+      if (call.method == 'canScheduleExactNotifications') return exact;
       if (call.method == 'pendingNotificationRequests')
         return scheduled.values.toList();
       if (call.method == 'zonedSchedule') {
@@ -75,9 +76,6 @@ void main() {
     await tester.tap(find.text('每日记账提醒'));
     await tester.pumpAndSettle();
 
-    expect(find.text('让提醒准时出现'), findsOneWidget);
-    await tester.tap(find.text('知道了'));
-    await tester.pumpAndSettle();
     expect(repository.enabled, isTrue);
     expect(scheduled, hasLength(1), reason: log.join(', '));
     for (final args in scheduled.values) {
@@ -89,12 +87,14 @@ void main() {
     }
     expect(find.textContaining('每天重复 · 普通闹钟'), findsOneWidget);
     expect(find.text('通知与锁屏测试'), findsNothing);
-    final advanced = find.text('高级提醒设置');
-    await tester.ensureVisible(advanced);
-    await tester.tap(advanced);
-    await tester.pumpAndSettle();
-    expect(find.text('通知与锁屏测试'), findsOneWidget);
+    expect(find.text('添加到系统日历'), findsNothing);
+    expect(find.text('高级提醒设置'), findsNothing);
+    expect(find.text('提醒权限引导'), findsOneWidget);
     expect(controller.dailyReminderEnabled, isTrue);
-    expect(find.text('提升提醒准时性（可选）'), findsOneWidget);
+    exact = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('提醒权限引导'), findsNothing);
   });
 }

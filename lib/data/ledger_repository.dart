@@ -35,6 +35,7 @@ class BudgetMonthData {
 
 class DataRepairRecord {
   const DataRepairRecord({
+    this.latest = true,
     required this.severity,
     required this.issueCode,
     required this.entityType,
@@ -45,6 +46,7 @@ class DataRepairRecord {
     required this.after,
     required this.createdAt,
   });
+  final bool latest;
   final String severity;
   final String issueCode;
   final String entityType;
@@ -150,6 +152,25 @@ class LedgerSnapshot {
   final DateTime? lastBackupAt;
 }
 
+typedef BalanceBase = ({int actual, int raw, int time, int run});
+typedef BalanceReview = ({
+  int id,
+  String uuid,
+  String name,
+  bool archived,
+  int actual,
+  int raw,
+  BalanceBase? base,
+  bool blocked,
+});
+typedef _Audit = ({
+  List<Map<String, Object?>> accounts,
+  Map<int, int> expected,
+  Set<int> imported,
+  Set<int> unreliable,
+  Map<String, BalanceBase> bases,
+});
+
 class LedgerRepository {
   LedgerRepository(this._appDatabase);
 
@@ -174,6 +195,259 @@ class LedgerRepository {
       );
     }
     return runDataHealthCheck(automatic: true);
+  }
+
+  Future<_Audit> _reconstruct(
+    Transaction txn, {
+    Future<void> Function({
+      required String severity,
+      required String code,
+      required String entityType,
+      String? entityId,
+      required String action,
+      required String reason,
+      Object? before,
+      Object? after,
+    })?
+    record,
+  }) async {
+    final List<Map<String, Object?>> accounts = await txn.query(
+      'accounts',
+      columns: <String>[
+        'id',
+        'name',
+        'uuid',
+        'kind',
+        'opening_balance_minor',
+        'balance_minor',
+        'credit_limit_minor',
+        'archived_at',
+      ],
+    );
+    final Map<int, int> expected = <int, int>{
+      for (final Map<String, Object?> account in accounts)
+        account['id'] as int: account['opening_balance_minor'] as int,
+    };
+    // Imported history may cover only part of a bank account's lifetime.
+    final imported = (await txn.rawQuery('''
+          SELECT account_id AS id FROM transactions WHERE source_app IS NOT NULL
+          UNION SELECT to_account_id FROM transactions WHERE source_app IS NOT NULL
+          UNION SELECT f.account_id FROM transaction_fundings f
+          JOIN transactions t ON f.transaction_id = t.id WHERE t.source_app IS NOT NULL
+          UNION SELECT id FROM accounts WHERE uuid LIKE 'tonglv-account-%'
+        ''')).map((row) => row['id']).whereType<int>().toSet();
+    final Set<int> unreliableAccounts = <int>{};
+    final List<Map<String, Object?>> reconstructionRows = await txn.rawQuery('''
+          SELECT t.type, t.account_id, t.to_account_id,
+                 t.adjustment_delta_minor, f.account_id AS funding_account_id,
+                 f.amount_minor, t.amount_minor AS transaction_amount_minor,
+                 t.id AS transaction_id
+          FROM transactions t
+          LEFT JOIN transaction_fundings f ON f.transaction_id = t.id
+          ORDER BY t.id, f.sort_order
+        ''');
+    final Map<int, List<Map<String, Object?>>> rowsByTransaction =
+        <int, List<Map<String, Object?>>>{};
+    for (final Map<String, Object?> row in reconstructionRows) {
+      rowsByTransaction
+          .putIfAbsent(
+            row['transaction_id'] as int,
+            () => <Map<String, Object?>>[],
+          )
+          .add(row);
+    }
+    for (final List<Map<String, Object?>> transactionRows
+        in rowsByTransaction.values) {
+      final Map<String, Object?> row = transactionRows.first;
+      final String type = row['type'] as String;
+      if (type == 'adjustment') {
+        final int accountId = row['account_id'] as int;
+        if (expected.containsKey(accountId)) {
+          expected.update(
+            accountId,
+            (int value) =>
+                value + ((row['adjustment_delta_minor'] as int?) ?? 0),
+          );
+        } else {
+          unreliableAccounts.add(accountId);
+        }
+        continue;
+      }
+      final List<Map<String, Object?>> fundingRows = transactionRows
+          .where(
+            (Map<String, Object?> item) => item['funding_account_id'] != null,
+          )
+          .toList();
+      if (fundingRows.isEmpty) {
+        final int source = row['account_id'] as int;
+        if (type == 'transfer' &&
+            expected.containsKey(source) &&
+            row['to_account_id'] is int &&
+            expected.containsKey(row['to_account_id'] as int)) {
+          final int amount = row['transaction_amount_minor'] as int;
+          expected[source] = expected[source]! - amount;
+          final int target = row['to_account_id'] as int;
+          expected[target] = expected[target]! + amount;
+        } else {
+          unreliableAccounts.addAll(expected.keys);
+          await record?.call(
+            severity: 'warning',
+            code: 'missing_transaction_funding',
+            entityType: 'transaction',
+            entityId: '${row['transaction_id']}',
+            action: 'needs_review',
+            reason: '账目缺少付款明细，已排除相关账户的自动余额重建',
+            before: row,
+          );
+        }
+        continue;
+      }
+      final int fundingTotal = fundingRows.fold<int>(
+        0,
+        (int sum, Map<String, Object?> item) =>
+            sum + (item['amount_minor'] as int),
+      );
+      if (fundingTotal != row['transaction_amount_minor']) {
+        unreliableAccounts.addAll(expected.keys);
+        await record?.call(
+          severity: 'warning',
+          code: 'incomplete_transaction_funding',
+          entityType: 'transaction',
+          entityId: '${row['transaction_id']}',
+          action: 'needs_review',
+          reason: '付款明细合计与账目金额不一致，无法判断缺失资金来自哪个账户，已跳过自动余额重建',
+          before: <String, Object?>{
+            'transaction': row,
+            'funding_total_minor': fundingTotal,
+          },
+        );
+        continue;
+      }
+      bool invalidReference = false;
+      for (final Map<String, Object?> funding in fundingRows) {
+        final int source = funding['funding_account_id'] as int;
+        if (!expected.containsKey(source)) {
+          invalidReference = true;
+          continue;
+        }
+        final int amount = funding['amount_minor'] as int;
+        if (type == 'expense') expected[source] = expected[source]! - amount;
+        if (type == 'income') expected[source] = expected[source]! + amount;
+        if (type == 'transfer') {
+          expected[source] = expected[source]! - amount;
+          final int? target = row['to_account_id'] as int?;
+          if (target != null && expected.containsKey(target)) {
+            expected[target] = expected[target]! + amount;
+          } else {
+            invalidReference = true;
+          }
+        }
+      }
+      if (invalidReference) {
+        unreliableAccounts.addAll(expected.keys);
+        await record?.call(
+          severity: 'warning',
+          code: 'orphan_transaction_funding',
+          entityType: 'transaction',
+          entityId: '${row['transaction_id']}',
+          action: 'needs_review',
+          reason: '付款明细引用不存在的账户，已保护该笔交易涉及的全部现存账户',
+          before: transactionRows,
+        );
+      }
+    }
+
+    final bases = <String, BalanceBase>{};
+    for (final row in await txn.query(
+      'settings',
+      where: 'key GLOB ?',
+      whereArgs: ['balance.base.*'],
+    )) {
+      final uuid = (row['key'] as String).substring('balance.base.'.length);
+      final data = jsonDecode(row['value'] as String) as Map;
+      bases[uuid] = (
+        actual: data['actual'] as int,
+        raw: data['raw'] as int,
+        time: row['updated_at'] as int,
+        run: data['run'] as int,
+      );
+    }
+    return (
+      accounts: accounts,
+      expected: expected,
+      imported: imported,
+      unreliable: unreliableAccounts,
+      bases: bases,
+    );
+  }
+
+  Future<List<BalanceReview>> balanceReviews() async {
+    final db = await _appDatabase.database;
+    return db.transaction((txn) => _reviews(txn));
+  }
+
+  Future<List<BalanceReview>> _reviews(Transaction txn) async {
+    final audit = await _reconstruct(txn);
+    final reviews = <BalanceReview>[];
+    for (final a in audit.accounts) {
+      final id = a['id'] as int;
+      final uuid = a['uuid'] as String;
+      final base = audit.bases[uuid];
+      final actual = a['balance_minor'] as int;
+      final raw = audit.expected[id]!;
+      final blocked = audit.unreliable.contains(id);
+      if (base == null &&
+          (blocked || !audit.imported.contains(id) || actual == raw))
+        continue;
+      reviews.add((
+        id: id,
+        uuid: uuid,
+        name: a['name'] as String,
+        archived: a['archived_at'] != null,
+        actual: actual,
+        raw: raw,
+        base: base,
+        blocked: blocked,
+      ));
+    }
+    return reviews;
+  }
+
+  Future<void> changeBalanceBase(
+    BalanceReview preview, {
+    required bool remove,
+  }) async {
+    final db = await _appDatabase.database;
+    await db.transaction((txn) async {
+      final fresh = (await _reviews(
+        txn,
+      )).where((r) => r.uuid == preview.uuid).firstOrNull;
+      if (fresh == null ||
+          fresh != preview ||
+          remove != (fresh.base != null) ||
+          (!remove && fresh.blocked)) {
+        throw StateError('账户或流水已变化，请重新核对');
+      }
+      final key = 'balance.base.${fresh.uuid}';
+      if (remove) {
+        await txn.delete('settings', where: 'key = ?', whereArgs: [key]);
+        return;
+      }
+      final run =
+          Sqflite.firstIntValue(
+            await txn.rawQuery('SELECT MAX(id) FROM data_repair_runs'),
+          ) ??
+          0;
+      await txn.insert('settings', {
+        'key': key,
+        'value': jsonEncode({
+          'actual': fresh.actual,
+          'raw': fresh.raw,
+          'run': run,
+        }),
+        'updated_at': DateTime.now().millisecondsSinceEpoch,
+      });
+    });
   }
 
   Future<DataHealthReport> runDataHealthCheck({bool automatic = false}) async {
@@ -202,21 +476,34 @@ class LedgerRepository {
         }) async {
           final String beforeJson = jsonEncode(before);
           final String fingerprint = '$code|$entityType|$entityId|$beforeJson';
-          final int inserted = await txn
-              .insert('data_repair_records', <String, Object?>{
-                'run_id': runId,
-                'fingerprint': fingerprint,
-                'severity': severity,
-                'issue_code': code,
-                'entity_type': entityType,
-                'entity_id': entityId,
-                'action': action,
-                'reason': reason,
-                'before_json': before == null ? null : beforeJson,
-                'after_json': after == null ? null : jsonEncode(after),
-                'created_at': DateTime.now().millisecondsSinceEpoch,
-              }, conflictAlgorithm: ConflictAlgorithm.ignore);
-          if (inserted <= 0) return;
+          final values = <String, Object?>{
+            'run_id': runId,
+            'fingerprint': fingerprint,
+            'severity': severity,
+            'issue_code': code,
+            'entity_type': entityType,
+            'entity_id': entityId,
+            'action': action,
+            'reason': reason,
+            'before_json': before == null ? null : beforeJson,
+            'after_json': after == null ? null : jsonEncode(after),
+            'created_at': DateTime.now().millisecondsSinceEpoch,
+          };
+          // Keep one row per fingerprint while counting recurring findings on each run.
+          final updated = await txn.update(
+            'data_repair_records',
+            values,
+            where: 'fingerprint = ? AND run_id <> ?',
+            whereArgs: [fingerprint, runId],
+          );
+          if (updated == 0) {
+            final inserted = await txn.insert(
+              'data_repair_records',
+              values,
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+            if (inserted <= 0) return;
+          }
           if (severity == 'fixed') {
             fixed++;
           } else {
@@ -285,158 +572,18 @@ class LedgerRepository {
           );
         }
 
-        final List<Map<String, Object?>> accounts = await txn.query(
-          'accounts',
-          columns: <String>[
-            'id',
-            'name',
-            'kind',
-            'opening_balance_minor',
-            'balance_minor',
-            'credit_limit_minor',
-            'archived_at',
-          ],
-        );
-        final Map<int, int> expected = <int, int>{
-          for (final Map<String, Object?> account in accounts)
-            account['id'] as int: account['opening_balance_minor'] as int,
-        };
-        // Imported history may cover only part of a bank account's lifetime.
-        final imported = (await txn.rawQuery('''
-          SELECT account_id AS id FROM transactions WHERE source_app IS NOT NULL
-          UNION SELECT to_account_id FROM transactions WHERE source_app IS NOT NULL
-          UNION SELECT f.account_id FROM transaction_fundings f
-          JOIN transactions t ON f.transaction_id = t.id WHERE t.source_app IS NOT NULL
-          UNION SELECT id FROM accounts WHERE uuid LIKE 'tonglv-account-%'
-        ''')).map((row) => row['id']).whereType<int>().toSet();
-        final Set<int> unreliableAccounts = <int>{};
-        final List<Map<String, Object?>> reconstructionRows = await txn
-            .rawQuery('''
-          SELECT t.type, t.account_id, t.to_account_id,
-                 t.adjustment_delta_minor, f.account_id AS funding_account_id,
-                 f.amount_minor, t.amount_minor AS transaction_amount_minor,
-                 t.id AS transaction_id
-          FROM transactions t
-          LEFT JOIN transaction_fundings f ON f.transaction_id = t.id
-          ORDER BY t.id, f.sort_order
-        ''');
-        final Map<int, List<Map<String, Object?>>> rowsByTransaction =
-            <int, List<Map<String, Object?>>>{};
-        for (final Map<String, Object?> row in reconstructionRows) {
-          rowsByTransaction
-              .putIfAbsent(
-                row['transaction_id'] as int,
-                () => <Map<String, Object?>>[],
-              )
-              .add(row);
-        }
-        for (final List<Map<String, Object?>> transactionRows
-            in rowsByTransaction.values) {
-          final Map<String, Object?> row = transactionRows.first;
-          final String type = row['type'] as String;
-          if (type == 'adjustment') {
-            final int accountId = row['account_id'] as int;
-            if (expected.containsKey(accountId)) {
-              expected.update(
-                accountId,
-                (int value) =>
-                    value + ((row['adjustment_delta_minor'] as int?) ?? 0),
-              );
-            } else {
-              unreliableAccounts.add(accountId);
-            }
-            continue;
-          }
-          final List<Map<String, Object?>> fundingRows = transactionRows
-              .where(
-                (Map<String, Object?> item) =>
-                    item['funding_account_id'] != null,
-              )
-              .toList();
-          if (fundingRows.isEmpty) {
-            final int source = row['account_id'] as int;
-            if (type == 'transfer' &&
-                expected.containsKey(source) &&
-                row['to_account_id'] is int &&
-                expected.containsKey(row['to_account_id'] as int)) {
-              final int amount = row['transaction_amount_minor'] as int;
-              expected[source] = expected[source]! - amount;
-              final int target = row['to_account_id'] as int;
-              expected[target] = expected[target]! + amount;
-            } else {
-              unreliableAccounts.addAll(expected.keys);
-              await record(
-                severity: 'warning',
-                code: 'missing_transaction_funding',
-                entityType: 'transaction',
-                entityId: '${row['transaction_id']}',
-                action: 'needs_review',
-                reason: '账目缺少付款明细，已排除相关账户的自动余额重建',
-                before: row,
-              );
-            }
-            continue;
-          }
-          final int fundingTotal = fundingRows.fold<int>(
-            0,
-            (int sum, Map<String, Object?> item) =>
-                sum + (item['amount_minor'] as int),
-          );
-          if (fundingTotal != row['transaction_amount_minor']) {
-            unreliableAccounts.addAll(expected.keys);
-            await record(
-              severity: 'warning',
-              code: 'incomplete_transaction_funding',
-              entityType: 'transaction',
-              entityId: '${row['transaction_id']}',
-              action: 'needs_review',
-              reason: '付款明细合计与账目金额不一致，无法判断缺失资金来自哪个账户，已跳过自动余额重建',
-              before: <String, Object?>{
-                'transaction': row,
-                'funding_total_minor': fundingTotal,
-              },
-            );
-            continue;
-          }
-          bool invalidReference = false;
-          for (final Map<String, Object?> funding in fundingRows) {
-            final int source = funding['funding_account_id'] as int;
-            if (!expected.containsKey(source)) {
-              invalidReference = true;
-              continue;
-            }
-            final int amount = funding['amount_minor'] as int;
-            if (type == 'expense')
-              expected[source] = expected[source]! - amount;
-            if (type == 'income') expected[source] = expected[source]! + amount;
-            if (type == 'transfer') {
-              expected[source] = expected[source]! - amount;
-              final int? target = row['to_account_id'] as int?;
-              if (target != null && expected.containsKey(target)) {
-                expected[target] = expected[target]! + amount;
-              } else {
-                invalidReference = true;
-              }
-            }
-          }
-          if (invalidReference) {
-            unreliableAccounts.addAll(expected.keys);
-            await record(
-              severity: 'warning',
-              code: 'orphan_transaction_funding',
-              entityType: 'transaction',
-              entityId: '${row['transaction_id']}',
-              action: 'needs_review',
-              reason: '付款明细引用不存在的账户，已保护该笔交易涉及的全部现存账户',
-              before: transactionRows,
-            );
-          }
-        }
+        final audit = await _reconstruct(txn, record: record);
+        final accounts = audit.accounts;
+        final expected = audit.expected;
+        final imported = audit.imported;
+        final unreliableAccounts = audit.unreliable;
         for (final Map<String, Object?> account in accounts) {
           final int id = account['id'] as int;
           if (unreliableAccounts.contains(id)) continue;
           final int actual = account['balance_minor'] as int;
-          final int rebuilt = expected[id]!;
+          final base = audit.bases[account['uuid']];
+          final int rebuilt =
+              expected[id]! + (base == null ? 0 : base.actual - base.raw);
           if (actual == rebuilt) continue;
           final AccountKind kind = AccountKind.values.byName(
             account['kind'] as String? ?? 'asset',
@@ -446,7 +593,7 @@ class LedgerRepository {
               (kind != AccountKind.asset || rebuilt >= 0) &&
               (kind != AccountKind.loan || rebuilt <= 0) &&
               (kind != AccountKind.credit || rebuilt >= -limit);
-          if (valid && !imported.contains(id)) {
+          if (valid && !imported.contains(id) && base == null) {
             await txn.update(
               'accounts',
               <String, Object?>{
@@ -473,12 +620,17 @@ class LedgerRepository {
               entityType: 'account',
               entityId: '$id',
               action: 'needs_review',
-              reason: imported.contains(id)
+              reason: base != null
+                  ? '从已确认的对账基准推算后仍有新差额，已保留当前余额'
+                  : imported.contains(id)
                   ? '账户包含导入流水，期初金额或历史可能不完整，已保留当前余额'
                   : '按流水重建的余额不符合账户类型约束，未自动修改',
               before: <String, Object?>{
                 'balance_minor': actual,
                 'rebuilt_minor': rebuilt,
+                if (base != null) 'baseline_minor': base.actual,
+                if (imported.contains(id) && base == null)
+                  'can_calibrate': true,
                 'kind': kind.name,
               },
             );
@@ -635,13 +787,21 @@ class LedgerRepository {
 
   Future<List<DataRepairRecord>> dataRepairRecords() async {
     final Database db = await _appDatabase.database;
-    final List<Map<String, Object?>> rows = await db.query(
-      'data_repair_records',
-      orderBy: 'created_at DESC, id DESC',
-    );
+    final rows = await db.rawQuery('''
+      SELECT r.*, s.value AS base_value, r.run_id = (SELECT MAX(id) FROM data_repair_runs WHERE status = 'completed') AS latest
+      FROM data_repair_records r
+      LEFT JOIN accounts a ON r.issue_code='account_rebuild_invalid' AND CAST(a.id AS TEXT)=r.entity_id
+      LEFT JOIN settings s ON s.key='balance.base.' || a.uuid
+      ORDER BY r.created_at DESC, r.id DESC
+    ''');
     return rows
         .map(
           (Map<String, Object?> row) => DataRepairRecord(
+            latest:
+                row['latest'] == 1 &&
+                (row['base_value'] == null ||
+                    (jsonDecode(row['base_value'] as String)['run'] as int) <
+                        (row['run_id'] as int)),
             severity: row['severity'] as String,
             issueCode: row['issue_code'] as String,
             entityType: row['entity_type'] as String,
@@ -1551,6 +1711,10 @@ class LedgerRepository {
         <String, Object?>{'account_id': null},
         where: 'account_id = ?',
         whereArgs: <Object?>[id],
+      );
+      await txn.rawDelete(
+        "DELETE FROM settings WHERE key='balance.base.' || (SELECT uuid FROM accounts WHERE id=?)",
+        [id],
       );
       await txn.delete('accounts', where: 'id = ?', whereArgs: <Object?>[id]);
     });

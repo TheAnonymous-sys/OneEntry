@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../services/diagnostic_log.dart';
+import 'reminder_trace.dart';
 
 class DiagnosticsPage extends StatelessWidget {
   const DiagnosticsPage({super.key, this.buildNumber});
@@ -15,6 +16,7 @@ class DiagnosticsPage extends StatelessWidget {
         child: ListView(
           padding: const EdgeInsets.all(20),
           children: [
+            const Text('操作记录', style: TextStyle(fontWeight: FontWeight.bold)),
             const Text(
               '遇到问题时开启，返回应用复现问题，再来这里预览。'
               '仅记录操作类型、相对时间和结果类别，不记录金额、姓名、备注、语音、文件路径或报错原文。',
@@ -34,6 +36,10 @@ class DiagnosticsPage extends StatelessWidget {
                       child: const Text('开启 30 分钟诊断'),
                     ),
             ),
+            if (const bool.fromEnvironment('ONEENTRY_TRACE')) ...[
+              const Divider(height: 32),
+              const ReminderTracePage(),
+            ],
           ],
         ),
       ),

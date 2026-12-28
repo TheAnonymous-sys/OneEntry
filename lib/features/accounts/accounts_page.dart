@@ -203,7 +203,7 @@ class _AccountsPageState extends State<AccountsPage> {
       onAction: () => _toggleArchived(context, account),
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) => _AccountDetailPage(
+          builder: (_) => AccountDetailPage(
             controller: widget.controller,
             accountId: account.id,
             onEdit: () => _edit(
@@ -548,15 +548,16 @@ class _AccountsPageState extends State<AccountsPage> {
   }
 }
 
-class _AccountDetailPage extends StatelessWidget {
-  const _AccountDetailPage({
+class AccountDetailPage extends StatelessWidget {
+  const AccountDetailPage({
+    super.key,
     required this.controller,
     required this.accountId,
-    required this.onEdit,
+    this.onEdit,
   });
   final LedgerController controller;
   final int accountId;
-  final VoidCallback onEdit;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
@@ -608,41 +609,42 @@ class _AccountDetailPage extends StatelessWidget {
         appBar: AppBar(
           title: Text(account.name),
           actions: <Widget>[
-            PopupMenuButton<String>(
-              onSelected: (String value) async {
-                if (value == 'edit') {
-                  onEdit();
-                } else if (value == 'archive') {
-                  try {
-                    await controller.setAccountArchived(
-                      account.id,
-                      !account.archived,
-                    );
-                  } on StateError catch (error) {
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(SnackBar(content: Text('${error.message}')));
+            if (onEdit != null)
+              PopupMenuButton<String>(
+                onSelected: (String value) async {
+                  if (value == 'edit') {
+                    onEdit!();
+                  } else if (value == 'archive') {
+                    try {
+                      await controller.setAccountArchived(
+                        account.id,
+                        !account.archived,
+                      );
+                    } on StateError catch (error) {
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('${error.message}')),
+                      );
+                    }
+                  } else {
+                    await _deleteAccount(context, account);
                   }
-                } else {
-                  await _deleteAccount(context, account);
-                }
-              },
-              itemBuilder: (_) => <PopupMenuEntry<String>>[
-                const PopupMenuItem(value: 'edit', child: Text('编辑')),
-                PopupMenuItem(
-                  value: 'archive',
-                  child: Text(account.archived ? '取消归档' : '归档账户'),
-                ),
-                const PopupMenuItem(
-                  value: 'delete',
-                  child: Text(
-                    '永久删除',
-                    style: TextStyle(color: AppTheme.expense),
+                },
+                itemBuilder: (_) => <PopupMenuEntry<String>>[
+                  const PopupMenuItem(value: 'edit', child: Text('编辑')),
+                  PopupMenuItem(
+                    value: 'archive',
+                    child: Text(account.archived ? '取消归档' : '归档账户'),
                   ),
-                ),
-              ],
-            ),
+                  const PopupMenuItem(
+                    value: 'delete',
+                    child: Text(
+                      '永久删除',
+                      style: TextStyle(color: AppTheme.expense),
+                    ),
+                  ),
+                ],
+              ),
           ],
         ),
         body: ListView(

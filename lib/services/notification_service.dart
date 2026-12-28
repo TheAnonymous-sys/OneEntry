@@ -35,6 +35,7 @@ class DailyReminderStatus {
     this.nextAt,
     this.observedAt,
     this.submittedAt,
+    this.manualBackground = false,
     this.probeDue,
     this.probeObserved,
     this.probePending = false,
@@ -48,6 +49,7 @@ class DailyReminderStatus {
     this.count = 0,
     this.error,
   });
+  final bool manualBackground;
   final DateTime? submittedAt;
   final DateTime? nextAt, observedAt, probeDue, probeObserved;
   final bool probePending, useAlarmClock, clockConfirmed;
@@ -215,6 +217,9 @@ class NotificationService {
       return false;
     }
   }
+
+  static Future<void> openAppDetails() =>
+      _device.invokeMethod<void>('openAppDetails');
 
   static Future<void> openSettings() =>
       _device.invokeMethod<void>('openNotificationSettings');
@@ -572,6 +577,7 @@ class NotificationService {
       probeObserved: read(_probeSeen),
       probePending: pending.any((r) => r.id == _probe),
       count: daily.length,
+      manualBackground: diagnostics?['manualBackground'] == true,
       restricted: diagnostics?['restricted'] as bool?,
       importance: await _importance(),
       enabled: await notificationsEnabled(),

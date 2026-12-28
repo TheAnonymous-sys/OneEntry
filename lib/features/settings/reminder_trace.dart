@@ -53,7 +53,7 @@ class _ReminderTracePageState extends State<ReminderTracePage>
       });
     } on Object {
       if (!mounted || request != _request) return;
-      setState(() => _error = '无法读取记录，请确认使用的是一笔跨天测试版');
+      setState(() => _error = '无法读取提醒记录，请稍后重试');
     }
   }
 
@@ -66,52 +66,47 @@ class _ReminderTracePageState extends State<ReminderTracePage>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('提醒日志'),
-      actions: [
-        IconButton(
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('提醒记录'),
+        trailing: IconButton(
           tooltip: '刷新',
           onPressed: () => _load(),
           icon: const Icon(Icons.refresh),
         ),
-      ],
-    ),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(16),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('跨天记录 48 小时'),
+        subtitle: const Text('关闭会清空。到期停止记录，下次访问时清除。'),
+        value: _enabled,
+        onChanged: (value) => _load(start: value, clear: !value),
+      ),
+      const Text('本机保留最近 64 条提醒、开关界面和系统状态记录，包含时间，不含账目。分享前请检查。'),
+      const SizedBox(height: 8),
+      const Text('恢复重排表示系统要求重新安排。启动后补发不能算作准时送达。最新记录在上。'),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 16,
         children: [
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('跨天记录 48 小时'),
-            subtitle: const Text('关闭会清空。到期停止记录，下次访问时清除。'),
-            value: _enabled,
-            onChanged: (value) => _load(start: value, clear: !value),
+          FilledButton(
+            onPressed: _lines.isEmpty || _error != null ? null : _copy,
+            child: const Text('复制日志'),
           ),
-          const Text('本机保留最近 64 条提醒、开关界面和系统状态记录，包含时间，不含账目。分享前请检查。'),
-          const SizedBox(height: 8),
-          const Text('恢复重排表示系统要求重新安排。启动后补发不能算作准时送达。最新记录在上。'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 16,
-            children: [
-              FilledButton(
-                onPressed: _lines.isEmpty || _error != null ? null : _copy,
-                child: const Text('复制日志'),
-              ),
-              TextButton(
-                onPressed: () => _load(clear: true),
-                child: const Text('停止并清空'),
-              ),
-            ],
-          ),
-          const Divider(height: 32),
-          SelectableText(
-            _error ?? (_lines.isEmpty ? '暂无记录' : _lines),
-            style: const TextStyle(height: 1.65),
+          TextButton(
+            onPressed: () => _load(clear: true),
+            child: const Text('停止并清空'),
           ),
         ],
       ),
-    ),
+      const Divider(height: 32),
+      SelectableText(
+        _error ?? (_lines.isEmpty ? '暂无记录' : _lines),
+        style: const TextStyle(height: 1.65),
+      ),
+    ],
   );
 }
