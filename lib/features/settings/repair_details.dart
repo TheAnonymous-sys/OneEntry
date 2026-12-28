@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'balance_review_page.dart';
 import 'package:flutter/material.dart';
 import '../../data/ledger_controller.dart';
 import '../../data/ledger_repository.dart';
@@ -83,7 +84,13 @@ Future<void> showRepairDetails(
       : wallet
       ? '核对入账荷包'
       : null;
-  final open = await showDialog<bool>(
+  final canReview =
+      account != null &&
+      r.issueCode == 'account_rebuild_invalid' &&
+      (before['can_calibrate'] == true ||
+          before['baseline_minor'] != null ||
+          r.reason.contains('导入流水'));
+  final open = await showDialog<String>(
     context: context,
     builder: (dialog) => AlertDialog(
       scrollable: true,
@@ -121,7 +128,10 @@ Future<void> showRepairDetails(
             const Text('当前账本中未找到该账户。'),
           const SizedBox(height: 16),
           const Text('如何核对', style: TextStyle(fontWeight: FontWeight.bold)),
-          Text(guidance),
+          if (before['baseline_minor'] is int)
+            Text('已按核实余额和此后的流水净变化推算，请核对基准确认后的账目及历史流水修改。')
+          else
+            Text(guidance),
         ],
       ),
       actions: [
@@ -129,15 +139,30 @@ Future<void> showRepairDetails(
           onPressed: () => Navigator.pop(dialog),
           child: const Text('关闭'),
         ),
+        if (canReview)
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, 'review'),
+            child: const Text('导入账户对账'),
+          ),
         if (action != null)
           FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
+            onPressed: () => Navigator.pop(dialog, 'open'),
             child: Text(action),
           ),
       ],
     ),
   );
-  if (open != true || !context.mounted) return;
+  if (open == null || !context.mounted) return;
+  if (open == 'review' && account != null) {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            BalanceReviewPage(controller: controller, accountId: account.id),
+      ),
+    );
+    return;
+  }
   if (account != null) {
     await Navigator.push(
       context,

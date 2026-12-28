@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostics_page.dart';
 import 'repair_details.dart';
+import 'balance_review_page.dart';
 
 import '../../data/ledger_controller.dart';
 import '../../data/ledger_repository.dart';
@@ -82,6 +83,23 @@ class _DataHealthPageState extends State<_DataHealthPage> {
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 32),
       children: <Widget>[
         ListTile(
+          leading: const Icon(Icons.account_balance_outlined),
+          title: const Text('导入账户对账'),
+          subtitle: const Text('核实余额、建立或撤销对账基准'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: _running
+              ? null
+              : () async {
+                  await Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          BalanceReviewPage(controller: widget.controller),
+                    ),
+                  );
+                  if (mounted) await _load();
+                },
+        ),
+        ListTile(
           leading: const Icon(Icons.account_balance_wallet_outlined),
           title: const Text('核对入账荷包'),
           subtitle: const Text('查看存入成员荷包的收入和相关支出'),
@@ -109,7 +127,7 @@ class _DataHealthPageState extends State<_DataHealthPage> {
             ListTile(
               title: Text('账户与流水'),
               subtitle: Text(
-                '按期初余额、收支、转账及余额调整推算余额。检查付款明细是否完整、合计是否一致。涉及导入历史或不符合账户约束时保留原余额。',
+                '按期初余额、收支、转账及余额调整推算余额。检查付款明细是否完整、合计是否一致。已校准的账户按基准和流水净变化核对。涉及导入历史或不符合账户约束时保留原余额。',
               ),
             ),
             ListTile(
@@ -157,7 +175,10 @@ class _DataHealthPageState extends State<_DataHealthPage> {
         trailing: const Icon(Icons.chevron_right),
         onTap: _running
             ? null
-            : () => showRepairDetails(context, widget.controller, r),
+            : () async {
+                await showRepairDetails(context, widget.controller, r);
+                if (mounted) await _load();
+              },
       ),
     );
   }

@@ -255,6 +255,64 @@ void main() {
       expect((await repo.load()).accounts.single.balance, 26);
     });
 
+    test('导入基准仅影响核对，能撤销、备份和发现新增差额', () async {
+      await db.rawUpdate(
+        "UPDATE transactions SET source_app='legacy' WHERE type='income'",
+      );
+      await db.rawUpdate('UPDATE accounts SET balance_minor=2600 WHERE id=1');
+      await repo.runDataHealthCheck();
+      final preview = (await repo.balanceReviews()).single;
+      expect(preview.raw, 2500);
+      final accounts = await db.query('accounts');
+      final entries = await db.query('transactions');
+      final wallets = await db.query('wallet_state');
+      await repo.changeBalanceBase(preview, remove: false);
+      expect(await db.query('accounts'), accounts);
+      expect(await db.query('transactions'), entries);
+      expect(await db.query('wallet_state'), wallets);
+      expect(
+        (await repo.dataRepairRecords()).where(
+          (r) => r.entityType == 'account' && r.latest,
+        ),
+        isEmpty,
+      );
+      await expectLater(
+        repo.changeBalanceBase(preview, remove: false),
+        throwsStateError,
+      );
+      final backup = await repo.exportBackup();
+      await repo.replaceFromBackup(backup);
+      expect((await repo.balanceReviews()).single.base!.actual, 2600);
+      await repo.addEntry(item(EntryType.expense, 1));
+      final checked = await repo.runDataHealthCheck();
+      expect(
+        checked.records.where((r) => r.latest && r.entityType == 'account'),
+        isEmpty,
+      );
+      final stale = (await repo.balanceReviews()).single;
+      await db.rawUpdate(
+        'UPDATE accounts SET balance_minor=balance_minor+1 WHERE id=1',
+      );
+      await expectLater(
+        repo.changeBalanceBase(stale, remove: true),
+        throwsStateError,
+      );
+      final drift = await repo.runDataHealthCheck();
+      expect(
+        drift.records.any((r) => r.latest && r.reason.contains('新差额')),
+        isTrue,
+      );
+      final active = (await repo.balanceReviews()).single;
+      await repo.changeBalanceBase(active, remove: true);
+      expect((await repo.balanceReviews()).single.base, isNull);
+      await db.rawUpdate(
+        'UPDATE accounts SET balance_minor=balance_minor+1 WHERE id=1',
+      );
+      await expectLater(
+        repo.changeBalanceBase(preview, remove: false),
+        throwsStateError,
+      );
+    });
     test('同额调减与成员收入各自保留，改去向不改变调整', () async {
       await repo.addEntry(item(EntryType.income, 3, recipient: 2));
       await repo.addAccount(name: '备用', openingBalance: 5);
