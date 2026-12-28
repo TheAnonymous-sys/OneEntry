@@ -59,7 +59,10 @@ class MainActivity : FlutterActivity() {
                         .activeNotifications.associate { it.id.toString() to it.postTime }
                     val restricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                         getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted
-                    result.success(mapOf("active" to active, "restricted" to restricted))
+                    val submitted = getSharedPreferences("oneentry_delivery", MODE_PRIVATE)
+                        .getLong("submitted", 0L)
+                    result.success(mapOf("active" to active, "restricted" to restricted,
+                        "submitted" to submitted))
                 }
                 else -> result.notImplemented()
             }

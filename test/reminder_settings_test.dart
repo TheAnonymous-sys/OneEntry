@@ -75,6 +75,9 @@ void main() {
     await tester.tap(find.text('每日记账提醒'));
     await tester.pumpAndSettle();
 
+    expect(find.text('让提醒准时出现'), findsOneWidget);
+    await tester.tap(find.text('知道了'));
+    await tester.pumpAndSettle();
     expect(repository.enabled, isTrue);
     expect(scheduled, hasLength(1), reason: log.join(', '));
     for (final args in scheduled.values) {
@@ -85,6 +88,11 @@ void main() {
       );
     }
     expect(find.textContaining('每天重复 · 普通闹钟'), findsOneWidget);
+    expect(find.text('通知与锁屏测试'), findsNothing);
+    final advanced = find.text('高级提醒设置');
+    await tester.ensureVisible(advanced);
+    await tester.tap(advanced);
+    await tester.pumpAndSettle();
     expect(find.text('通知与锁屏测试'), findsOneWidget);
     expect(controller.dailyReminderEnabled, isTrue);
     expect(find.text('提升提醒准时性（可选）'), findsOneWidget);

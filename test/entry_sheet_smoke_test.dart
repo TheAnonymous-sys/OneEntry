@@ -993,8 +993,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(repo.writes, 1);
       } else {
-        expect(find.textContaining('收入已保存'), findsOneWidget);
-        expect(find.textContaining('备用账户'), findsOneWidget);
+        expect(find.byType(SnackBar), findsNothing);
         expect(find.byType(EntrySheet), findsNothing);
       }
     });

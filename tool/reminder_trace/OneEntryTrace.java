@@ -169,6 +169,17 @@ final class OneEntryTrace implements Application.ActivityLifecycleCallbacks {
     note(c, id, source + label + "闹钟已安排 → " + time(due));
   }
 
+  // Last daily submission is status metadata, independent of opt-in trace lines.
+  static void submitted(Context c, int id, long started) {
+    if (id == 4100) {
+      try {
+        c.getSharedPreferences("oneentry_delivery", Context.MODE_PRIVATE)
+            .edit().putLong("submitted", started).apply();
+      } catch (RuntimeException ignored) {}
+    }
+    note(c, id, "通知提交已返回");
+  }
+
   static void receive(Context c, int id, long due) {
     if (kind(id) == null) return;
     String state = foreground ? "前台" : "未在前台";

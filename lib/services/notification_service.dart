@@ -34,6 +34,7 @@ class DailyReminderStatus {
   const DailyReminderStatus({
     this.nextAt,
     this.observedAt,
+    this.submittedAt,
     this.probeDue,
     this.probeObserved,
     this.probePending = false,
@@ -47,6 +48,7 @@ class DailyReminderStatus {
     this.count = 0,
     this.error,
   });
+  final DateTime? submittedAt;
   final DateTime? nextAt, observedAt, probeDue, probeObserved;
   final bool probePending, useAlarmClock, clockConfirmed;
   final String? probeMode, dailyMode;
@@ -521,6 +523,7 @@ class NotificationService {
     final diagnostics = await _device.invokeMapMethod<String, dynamic>(
       'notificationDiagnostics',
     );
+    final submitted = diagnostics?['submitted'] as int? ?? 0;
     final active = diagnostics?['active'] as Map? ?? const {};
     for (final entry in active.entries) {
       final id = int.tryParse(entry.key.toString());
@@ -562,6 +565,9 @@ class NotificationService {
               c.dailyReminderMinute,
             ),
       observedAt: read(_lastSeen),
+      submittedAt: submitted > 0
+          ? DateTime.fromMillisecondsSinceEpoch(submitted)
+          : null,
       probeDue: read(_probeDue),
       probeObserved: read(_probeSeen),
       probePending: pending.any((r) => r.id == _probe),

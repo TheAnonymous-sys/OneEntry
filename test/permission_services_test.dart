@@ -47,7 +47,7 @@ void main() {
     messenger.setMockMethodCallHandler(device, (call) async {
       if (call.method == 'systemTimeZone') return 'Asia/Shanghai';
       if (call.method == 'notificationDiagnostics')
-        return {'active': active, 'restricted': false};
+        return {'active': active, 'restricted': false, 'submitted': 800};
       if (call.method == 'nextOwnAlarmClock') return nextClock;
       if (call.method == 'retireLegacyAlarms') return null;
       throw UnsupportedError(call.method);
@@ -259,6 +259,9 @@ void main() {
   test('通知和麦克风权限、系统实际通知记录与冷启动路由', () async {
     expect(await NotificationService.notificationsEnabled(), isTrue);
     expect(await NotificationService.canScheduleExactAlarms(), isTrue);
+    final before = await NotificationService.dailyReminderStatus();
+    expect(before.submittedAt?.millisecondsSinceEpoch, 800);
+    expect(before.observedAt, isNull);
     active['4100'] = 900;
     final status = await NotificationService.dailyReminderStatus();
     expect(status.observedAt?.millisecondsSinceEpoch, 900);

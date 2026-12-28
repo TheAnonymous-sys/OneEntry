@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostics_page.dart';
 import 'reminder_trace.dart';
@@ -248,18 +249,29 @@ class _SettingsPageState extends State<SettingsPage>
                       ),
                     ),
                     ListTile(
-                      title: const Text('通知与锁屏测试'),
-                      subtitle: Text(_probeSubtitle()),
-                      trailing: const Icon(Icons.chevron_right),
-                      onTap: _diagnose,
+                      title: const Text('提醒权限指南'),
+                      subtitle: const Text('通知、自启动与后台耗电设置'),
+                      trailing: const Icon(Icons.help_outline),
+                      onTap: _showReminderGuide,
                     ),
-                    if (const bool.fromEnvironment('ONEENTRY_TRACE'))
-                      ListTile(
-                        title: const Text('提醒日志'),
-                        subtitle: const Text('查看闹钟回调、通知提交和应用打开时间'),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: _openTrace,
-                      ),
+                    ExpansionTile(
+                      title: const Text('高级提醒设置'),
+                      children: [
+                        ListTile(
+                          title: const Text('通知与锁屏测试'),
+                          subtitle: Text(_probeSubtitle()),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _diagnose,
+                        ),
+                        if (const bool.fromEnvironment('ONEENTRY_TRACE'))
+                          ListTile(
+                            title: const Text('提醒日志'),
+                            subtitle: const Text('查看闹钟回调、通知提交和应用打开时间'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _openTrace,
+                          ),
+                      ],
+                    ),
                     SwitchListTile(
                       title: const Text('系统闹钟模式（实验）'),
                       subtitle: const Text('仅用于每日提醒和新测试。可能显示为手机的下一次闹钟，并增加耗电。'),
@@ -677,8 +689,12 @@ class _SettingsPageState extends State<SettingsPage>
       if (status.nextAt != null && status.count == 1)
         '每天重复 · $mode · 下次计划 ${_formatSnapshotTime(status.nextAt!)}'
       else if (status.error == null)
-        '每日计划异常，请在「通知与锁屏测试」中重新安排',
-      if (status.observedAt != null)
+        '每日计划异常，请在高级提醒设置中重新安排',
+      if (status.submittedAt != null &&
+          (status.observedAt == null ||
+              status.submittedAt!.isAfter(status.observedAt!)))
+        '最近提交 ${_formatSnapshotTime(status.submittedAt!)}（未核实显示）'
+      else if (status.observedAt != null)
         '上次在通知栏检测到 ${_formatSnapshotTime(status.observedAt!)}',
     ].join('；');
   }
@@ -986,11 +1002,40 @@ class _SettingsPageState extends State<SettingsPage>
     }
     await _applyDailyReminder(enabled: enabled);
     await _refreshExactAlarmAccess();
-    if (enabled && _exactAlarmAllowed == false && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已保存提醒设置，普通闹钟可能延迟')));
-    }
+    if (!enabled || !mounted) return;
+    const key = 'reminder.guide.v1';
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || prefs.getBool(key) == true) return;
+    await _showReminderGuide();
+    await prefs.setBool(key, true);
+  }
+
+  Future<void> _showReminderGuide() async {
+    final settings = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('让提醒准时出现'),
+        content: const Text(
+          '1. 在系统通知设置中允许一笔发送通知，检查「记账提醒」渠道。\n\n'
+          '2. 如需准时提醒，请允许「闹钟与提醒」。未授权时仍可使用普通提醒，可能延迟。\n\n'
+          '3. 如果只有打开一笔才收到提醒，可在手机设置中搜索「自启动」并允许一笔启动。'
+          '在 vivo 手机上还可将一笔的后台耗电管理设为「允许」，可能增加耗电。\n\n'
+          '仍有漏提醒时，可尝试系统闹钟模式，并在高级提醒设置中进行锁屏测试。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('通知设置'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+    if (settings == true && mounted) await NotificationService.openSettings();
   }
 
   Future<void> _applyDailyReminder({

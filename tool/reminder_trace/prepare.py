@@ -100,6 +100,8 @@ patch(receiver, "      FlutterLocalNotificationsPlugin.showNotification(context,
       } finally {
         notificationDetails.title = originalTitle;
       }""")
-after(plugin, "      notificationManagerCompat.notify(notificationDetails.id, notification);",
-      '      OneEntryTrace.note(context, notificationDetails.id, "通知提交已返回");')
+patch(plugin, "      notificationManagerCompat.notify(notificationDetails.id, notification);",
+      """      long oneEntrySubmission = System.currentTimeMillis();
+      notificationManagerCompat.notify(notificationDetails.id, notification);
+      OneEntryTrace.submitted(context, notificationDetails.id, oneEntrySubmission);""")
 override.write_text(f"dependency_overrides:\n  flutter_local_notifications:\n    path: {dest.as_posix()}\n")
