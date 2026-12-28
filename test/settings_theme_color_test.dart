@@ -12,6 +12,9 @@ class _PathRepository extends LedgerRepository {
   _PathRepository() : super(AppDatabase());
 
   @override
+  Future<List<DataRepairRecord>> dataRepairRecords() async => [];
+
+  @override
   Future<String> databasePath() async =>
       '/data/user/0/com.junxu.yibi/databases/oneentry.db';
 }
@@ -82,11 +85,27 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
 
-    expect(find.text('数据检查与修复'), findsOneWidget);
     expect(
       find.text('/data/user/0/com.junxu.yibi/databases/oneentry.db'),
       findsOneWidget,
     );
+    final check = find.text('数据检查与修复');
+    await tester.scrollUntilVisible(
+      check,
+      220,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(check);
+    await tester.pumpAndSettle();
+    await tester.tap(check);
+    await tester.pumpAndSettle();
+    expect(find.text('立即检查'), findsOneWidget);
+    await tester.tap(find.text('检查哪些内容？'));
+    await tester.pumpAndSettle();
+    expect(find.text('账户与流水'), findsOneWidget);
+    expect(find.text('成员与荷包'), findsOneWidget);
+    expect(find.text('预算与数据关联'), findsOneWidget);
   });
 
   testWidgets('设置页可以打开主题色选择', (WidgetTester tester) async {
