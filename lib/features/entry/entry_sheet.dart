@@ -64,30 +64,7 @@ class EntrySheet extends StatefulWidget {
           ),
         );
       }
-      return saved;
     }
-
-    final date = saved.occurredAt;
-    final label = switch (saved.type) {
-      EntryType.income => '收入',
-      EntryType.expense => '支出',
-      EntryType.transfer => '转账',
-      EntryType.adjustment => '余额调整',
-    };
-    final account = saved.fundings.length > 1
-        ? '多个账户'
-        : controller.accounts
-              .where((a) => a.id == saved.accountId)
-              .firstOrNull
-              ?.name;
-    final message = [
-      '${label}已保存',
-      '${date.month}月${date.day}日',
-      if (account != null && saved.type != EntryType.transfer) account,
-    ].join(' · ');
-    ScaffoldMessenger.of(navigator.context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
     return saved;
   }
 

@@ -78,7 +78,12 @@ class RecurringRulesPage extends StatelessWidget {
               children: <Widget>[
                 _allowanceButton(context),
                 for (final rule in controller.walletAllowances)
-                  _AllowanceTile(rule, controller, key: ValueKey(rule.uuid)),
+                  _AllowanceTile(
+                    rule,
+                    controller,
+                    _scheduleAllowance,
+                    key: ValueKey(rule.uuid),
+                  ),
                 if (controller.recurringRules.isNotEmpty)
                   const Padding(
                     padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
@@ -132,8 +137,22 @@ class RecurringRulesPage extends StatelessWidget {
           ).showSnackBar(SnackBar(content: Text(e.message)));
         return;
       }
+      if (context.mounted) await _scheduleAllowance(context);
     },
   );
+
+  Future<void> _scheduleAllowance(BuildContext context) async {
+    try {
+      await NotificationService.scheduleRecurringCheck();
+      if (context.mounted) await _ensureNotificationAccess(context);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('计划已保存，通知设置失败，请在周期账目中查看待分配计划')),
+        );
+      }
+    }
+  }
 
   Future<void> _edit(BuildContext context, [RecurringRule? rule]) async {
     final TextEditingController name = TextEditingController(

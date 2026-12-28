@@ -8,21 +8,6 @@ import 'package:yibi/features/settings/settings_page.dart';
 import 'package:yibi/services/launcher_icon_service.dart';
 import 'package:yibi/theme/app_theme.dart';
 
-class _ReminderRepository extends LedgerRepository {
-  _ReminderRepository() : super(AppDatabase());
-
-  bool? enabled;
-
-  @override
-  Future<void> setDailyReminder({
-    required bool enabled,
-    required int hour,
-    required int minute,
-  }) async {
-    this.enabled = enabled;
-  }
-}
-
 class _PathRepository extends LedgerRepository {
   _PathRepository() : super(AppDatabase());
 
@@ -137,6 +122,13 @@ void main() {
     expect(find.text('通知权限'), findsNothing);
     expect(find.text('麦克风权限'), findsNothing);
     expect(find.text('测试通知'), findsNothing);
+    expect(find.text('常驻快捷记账'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('桌面图标'),
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
     expect(find.text('色觉模式'), findsOneWidget);
     expect(find.text('桌面图标'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -144,6 +136,8 @@ void main() {
       280,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('主题色'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('主题色'));
     await tester.pumpAndSettle();
 
@@ -166,6 +160,8 @@ void main() {
     expect(controller.themeColor, 'green');
     expect(syncCalls, 0);
 
+    await tester.ensureVisible(find.text('主题色'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('主题色'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('薰衣紫'));
@@ -248,6 +244,9 @@ void main() {
       280,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('桌面图标'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('桌面图标'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('跟随界面主题'));
@@ -256,45 +255,5 @@ void main() {
     expect(selectedMode, 'theme');
     expect(find.text('跟随主题  ›'), findsOneWidget);
     expect(await LauncherIconService.currentMode(), 'brand');
-  });
-
-  testWidgets('没有精确闹钟权限也能开启每日提醒', (WidgetTester tester) async {
-    await tester.binding.setSurfaceSize(const Size(800, 1000));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
-    const MethodChannel channel = MethodChannel('com.junxu.yibi/notifications');
-    bool? scheduled;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (MethodCall call) async {
-          if (call.method == 'requestPermission') return true;
-          if (call.method == 'canScheduleExactAlarms') return false;
-          if (call.method == 'scheduleDaily') {
-            scheduled =
-                (call.arguments as Map<Object?, Object?>)['enabled'] as bool?;
-            return null;
-          }
-          if (call.method == 'dailyReminderStatus') {
-            return <String, int>{};
-          }
-          return null;
-        });
-    addTearDown(
-      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null),
-    );
-    final _ReminderRepository repository = _ReminderRepository();
-    final LedgerController controller = LedgerController(repository);
-    addTearDown(controller.dispose);
-
-    await tester.pumpWidget(
-      MaterialApp(home: SettingsPage(controller: controller)),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('每日记账提醒'));
-    await tester.pumpAndSettle();
-
-    expect(repository.enabled, isTrue);
-    expect(scheduled, isTrue);
-    expect(controller.dailyReminderEnabled, isTrue);
-    expect(find.text('提升提醒准时性（可选）'), findsOneWidget);
   });
 }

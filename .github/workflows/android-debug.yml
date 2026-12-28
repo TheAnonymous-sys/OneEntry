@@ -82,11 +82,6 @@ jobs:
           dart format lib
           git diff --exit-code -- lib
 
-      - name: Test reminder scheduling
-        run: |
-          javac -d "$RUNNER_TEMP/reminder" android/app/src/main/java/com/junxu/yibi/DailyReminderPlan.java tool/DailyReminderPlanTest.java
-          java -cp "$RUNNER_TEMP/reminder" com.junxu.yibi.DailyReminderPlanTest
-
       - name: Analyze source
         shell: bash
         run: flutter analyze --no-fatal-infos
@@ -121,9 +116,15 @@ jobs:
         if: env.RELEASE_IS_PRERELEASE == 'false'
         run: test "$BUILD_MODE" = release
 
+      - name: Prepare local reminder status and opt-in diagnostics
+        run: |
+          python3 tool/reminder_trace/prepare.py
+          flutter pub get --offline
+          grep -Fq '.trial_plugins/flutter_local_notifications' .flutter-plugins-dependencies
+
       - name: Build smaller APKs by CPU architecture
         shell: bash
-        run: flutter build apk --${BUILD_MODE} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
+        run: flutter build apk --dart-define=ONEENTRY_TRACE=true --${BUILD_MODE} --split-per-abi --no-pub --build-name=${APP_VERSION} --build-number=${{ github.run_number }}
 
       - name: Rename APKs with version
         shell: bash
@@ -201,16 +202,11 @@ jobs:
 
             # 一笔 OneEntry ${{ env.APP_VERSION }} 更新公告
 
-            ## 记账与分配
-            - 修复多人分摊小额收入时整笔保存失败的问题。自动 AA 的账目改总额后重新均摊，保留手动分配方式。
-            - 收款账户按收入金额预填，保存后显示入账结果。写入失败时保留本页内容，避免连续提交。
-            - 新收入默认存入公共资金，可选跟随收入归属或指定荷包。支持核对旧收入、相关支出和入账去向，确认前预览，修改前创建快照。
-            - 支持定期分配荷包。到期后首页提示，手动确认才划拨。此版本不为荷包分配发送系统通知。
-
-            ## 诊断与兼容
-            - 新增可选的本机诊断日志，默认关闭，30 分钟自动清空。不记录金额、备注或姓名。
-            - 每日记账及周期收支提醒沿用 0.4.1。本次未解决部分设备的后台提醒延迟。
-            - 更新会升级本机数据库，请先导出完整备份并另存。请覆盖安装，不要卸载旧版。
+            ## 记账与提醒
+            - 保存成功直接返回，写入或刷新异常时保留提示。可选常驻快捷记账入口。
+            - 每日提醒支持系统闹钟模式，首次开启时提供权限指南。周期收支和到期荷包可发送提醒，荷包仍需手动确认。
+            - 在高级提醒设置中可测试锁屏通知、开启 48 小时本机日志。通知已提交不代表手机已显示。
+            - 升级前请先导出完整备份。覆盖安装后请打开一次一笔，核对提醒时间和权限。
             如遇异常，欢迎在群内反馈操作步骤、应用版本及截图；请注意遮挡个人账目信息。
 
             Channel: ${{ env.RELEASE_CHANNEL_LABEL }}

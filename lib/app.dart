@@ -9,11 +9,13 @@ import 'features/budget/budget_page.dart';
 import 'features/entry/entry_sheet.dart';
 import 'features/home/home_page.dart';
 import 'features/members/members_page.dart';
+import 'features/recurring/recurring_rules_page.dart';
 import 'features/settings/settings_page.dart';
 import 'features/statistics/statistics_page.dart';
 import 'models/ledger_models.dart';
 import 'services/diagnostic_log.dart';
 import 'services/notification_service.dart';
+import 'services/quick_entry_bar.dart';
 import 'theme/app_theme.dart';
 
 class OneEntryApp extends StatefulWidget {
@@ -33,6 +35,8 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NotificationService.bind(widget.controller);
+    QuickEntryBar.instance.bind(widget.controller);
     _notificationSubscription = NotificationService.launchEvents.listen(
       _handleNotificationLaunch,
     );
@@ -54,12 +58,16 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
     }
     if (state == AppLifecycleState.resumed) {
       DiagnosticLog.record(DiagnosticEvent.resume);
+      unawaited(QuickEntryBar.instance.refresh());
+      unawaited(NotificationService.scheduleRecurringCheck());
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    QuickEntryBar.instance.unbind(widget.controller);
+    NotificationService.unbind(widget.controller);
     _notificationSubscription?.cancel();
     widget.controller.dispose();
     super.dispose();
@@ -138,6 +146,14 @@ class _OneEntryAppState extends State<OneEntryApp> with WidgetsBindingObserver {
     if (!mounted || _navigatorKey.currentState == null) return;
     if (action.type == 'new_entry') {
       await _addEntry();
+      return;
+    }
+    if (action.type == 'wallet_allowances') {
+      await _navigatorKey.currentState!.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => RecurringRulesPage(controller: widget.controller),
+        ),
+      );
       return;
     }
     if (action.type != 'recurring_rule' || action.recurringRuleId == null) {

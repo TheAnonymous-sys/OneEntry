@@ -9,6 +9,7 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.CalendarContract
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognitionListener
@@ -22,84 +23,49 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
-    private var permissionResult: MethodChannel.Result? = null
     private var speechPermissionResult: MethodChannel.Result? = null
     private var fileResult: MethodChannel.Result? = null
     private var pendingSaveBytes: ByteArray? = null
-    private var notificationChannel: MethodChannel? = null
-    private var pendingNotificationAction: Map<String, Any?>? = null
     private var speechChannel: MethodChannel? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var lastPartialText: String? = null
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        pendingNotificationAction = notificationAction(intent)
-        super.onCreate(savedInstanceState)
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        val action = notificationAction(intent) ?: return
-        val channel = notificationChannel
-        if (channel == null) {
-            pendingNotificationAction = action
-        } else {
-            channel.invokeMethod("notificationLaunch", action)
-            pendingNotificationAction = null
-        }
-    }
-
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        notificationChannel = MethodChannel(
-            flutterEngine.dartExecutor.binaryMessenger,
-            CHANNEL,
-        ).also { channel ->
-            channel.setMethodCallHandler { call, result -> when (call.method) {
-                "initialize" -> {
-                    NotificationScheduler.createChannel(this)
-                    result.success(null)
+        // Scheduling, permissions and notification taps belong to Flutter.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "systemTimeZone" -> result.success(java.util.TimeZone.getDefault().id)
+                "openDailyCalendarDraft" -> {
+                    val start = call.argument<Number>("start")?.toLong()
+                    val opened = start != null && openDailyCalendarDraft(start)
+                    result.success(opened)
                 }
-                "requestPermission" -> requestNotificationPermission(result)
-                "notificationsEnabled" -> {
-                    NotificationScheduler.createChannel(this)
-                    result.success(NotificationScheduler.notificationsEnabled(this))
-                }
-                "canScheduleExactAlarms" -> result.success(
-                    NotificationScheduler.canScheduleExactAlarms(this),
-                )
-                "dailyReminderStatus" -> result.success(
-                    NotificationScheduler.dailyStatus(this),
-                )
-                "takeLaunchAction" -> {
-                    result.success(pendingNotificationAction)
-                    pendingNotificationAction = null
-                }
-                "scheduleRecurringCheck" -> {
-                    NotificationScheduler.scheduleRecurringCheck(this)
-                    result.success(null)
-                }
-                "scheduleDaily" -> {
-                    NotificationScheduler.scheduleDaily(
-                        this,
-                        call.argument<Boolean>("enabled") ?: false,
-                        call.argument<Int>("hour") ?: 20,
-                        call.argument<Int>("minute") ?: 0,
-                    )
-                    result.success(null)
-                }
-                "showTestNotification" -> result.success(ReminderReceiver().showTest(this))
                 "openNotificationSettings" -> {
                     openNotificationSettings()
                     result.success(null)
                 }
-                "openExactAlarmSettings" -> {
-                    openExactAlarmSettings()
+                "retireLegacyAlarms" -> {
+                    retireLegacyAlarms()
                     result.success(null)
                 }
+                "nextOwnAlarmClock" -> {
+                    // Only return this app's next user-visible alarm, never another app's.
+                    val alarm = getSystemService(android.app.AlarmManager::class.java).nextAlarmClock
+                    result.success(alarm?.takeIf { it.showIntent?.creatorPackage == packageName }?.triggerTime)
+                }
+                "notificationDiagnostics" -> {
+                    val active = getSystemService(android.app.NotificationManager::class.java)
+                        .activeNotifications.associate { it.id.toString() to it.postTime }
+                    val restricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                        getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted
+                    val submitted = getSharedPreferences("oneentry_delivery", MODE_PRIVATE)
+                        .getLong("submitted", 0L)
+                    result.success(mapOf("active" to active, "restricted" to restricted,
+                        "submitted" to submitted))
+                }
                 else -> result.notImplemented()
-            } }
+            }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, FILE_CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
@@ -278,31 +244,8 @@ class MainActivity : FlutterActivity() {
         "${javaClass.name.substringBeforeLast('.')}.Icon${key.replaceFirstChar { it.uppercase() }}",
     )
 
-    private fun requestNotificationPermission(result: MethodChannel.Result) {
-        NotificationScheduler.createChannel(this)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            result.success(NotificationScheduler.notificationsEnabled(this))
-            return
-        }
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            result.success(NotificationScheduler.notificationsEnabled(this))
-            return
-        }
-        if (permissionResult != null) {
-            result.error("permission_in_progress", "A notification permission request is already active", null)
-            return
-        }
-        permissionResult = result
-        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
-    }
-
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_NOTIFICATIONS) {
-            val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-            permissionResult?.success(granted && NotificationScheduler.notificationsEnabled(this))
-            permissionResult = null
-        }
         if (requestCode == REQUEST_RECORD_AUDIO) {
             speechPermissionResult?.success(
                 grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED,
@@ -466,18 +409,66 @@ class MainActivity : FlutterActivity() {
         else -> "语音识别失败（$error）"
     }
 
-    private fun openNotificationSettings() {
-        val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                putExtra(Settings.EXTRA_CHANNEL_ID, NotificationScheduler.CHANNEL_ID)
+    // Cancel pre-plugin PendingIntents by their original identities. Never create one.
+    private fun retireLegacyAlarms() {
+        val prefs = getSharedPreferences("oneentry_reminders", MODE_PRIVATE)
+        if (prefs.getBoolean("plugin_migrated", false)) return
+        val manager = getSystemService(android.app.AlarmManager::class.java)
+        fun retire(code: Int, action: String) {
+            val intent = Intent("com.junxu.yibi.$action")
+                .setClassName(this, "com.junxu.yibi.ReminderReceiver")
+            val flags = android.app.PendingIntent.FLAG_NO_CREATE or android.app.PendingIntent.FLAG_IMMUTABLE
+            val token = android.app.PendingIntent.getBroadcast(this, code, intent, flags) ?: return
+            manager.cancel(token)
+            token.cancel()
+        }
+        retire(2101, "DAILY_REMINDER")
+        retire(2102, "RECURRING_REMINDER")
+        retire(2103, "DAILY_REMINDER_FALLBACK")
+        for (code in 2110..2116) retire(code, "DAILY_REMINDER")
+        prefs.edit().putBoolean("plugin_migrated", true).apply()
+    }
+
+    // The user chooses a calendar, reminder offset and whether to save.
+    // Never read calendar data or include ledger content in the intent.
+    private fun openDailyCalendarDraft(start: Long): Boolean {
+        val events = CalendarContract.Events.CONTENT_URI
+        for (action in listOf(Intent.ACTION_INSERT, Intent.ACTION_EDIT)) {
+            val draft = Intent(action).apply {
+                if (action == Intent.ACTION_INSERT) data = events
+                else type = "vnd.android.cursor.item/event"
+                putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                putExtra(CalendarContract.EXTRA_EVENT_END_TIME, start + 5 * 60_000L)
+                putExtra(CalendarContract.Events.TITLE, "记账提醒")
+                putExtra(CalendarContract.Events.RRULE, "FREQ=DAILY")
+                putExtra(CalendarContract.Events.AVAILABILITY, CalendarContract.Events.AVAILABILITY_FREE)
             }
-        } else {
-            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.parse("package:$packageName")
+            try {
+                startActivity(draft)
+                return true
+            } catch (_: android.content.ActivityNotFoundException) {
+                // Some devices expose only the older edit intent.
+            } catch (_: SecurityException) {
+                return false
             }
         }
-        startActivity(intent)
+        return false
+    }
+
+    private fun openNotificationSettings() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return openAppPermissionSettings()
+        val manager = getSystemService(android.app.NotificationManager::class.java)
+        val channel = "ledger_reminders"
+        val intent = if (manager.areNotificationsEnabled() && manager.getNotificationChannel(channel) != null) {
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, channel)
+        } else {
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        }
+        try {
+            startActivity(intent.putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+        } catch (_: android.content.ActivityNotFoundException) {
+            openAppPermissionSettings()
+        }
     }
 
     private fun openAppPermissionSettings() {
@@ -486,16 +477,6 @@ class MainActivity : FlutterActivity() {
                 data = Uri.parse("package:$packageName")
             },
         )
-    }
-
-    private fun openExactAlarmSettings() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            startActivity(
-                Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                    data = Uri.parse("package:$packageName")
-                },
-            )
-        }
     }
 
     private fun openFile(mimeTypes: List<String>, result: MethodChannel.Result) {
@@ -564,21 +545,8 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun notificationAction(intent: Intent?): Map<String, Any?>? {
-        val action = intent?.getStringExtra("oneentry_notification_action")
-            ?: return null
-        return mapOf(
-            "type" to action,
-            "recurringRuleId" to intent.getIntExtra(
-                "oneentry_recurring_rule_id",
-                0,
-            ).takeIf { it > 0 },
-        )
-    }
-
     override fun onDestroy() {
         releaseSpeechRecognizer()
-        notificationChannel = null
         speechChannel = null
         super.onDestroy()
     }
@@ -601,7 +569,6 @@ class MainActivity : FlutterActivity() {
             "orange",
             "rose",
         )
-        private const val REQUEST_NOTIFICATIONS = 901
         private const val REQUEST_OPEN_FILE = 902
         private const val REQUEST_SAVE_FILE = 903
         private const val REQUEST_RECORD_AUDIO = 904

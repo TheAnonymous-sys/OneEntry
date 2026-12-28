@@ -77,7 +77,7 @@ class _AllowanceEditorState extends State<_AllowanceEditor> {
               contentPadding: EdgeInsets.zero,
               leading: Icon(Icons.account_balance_wallet_outlined),
               title: Text('从公共资金划出'),
-              subtitle: Text('到期后首页会提示，确认后才分配。账户总额和收支不变。'),
+              subtitle: Text('到期提醒，确认后才分配。不增加收支或账户余额。'),
             ),
             DropdownButtonFormField<int>(
               isExpanded: true,
@@ -139,9 +139,10 @@ class _AllowanceEditorState extends State<_AllowanceEditor> {
 }
 
 class _AllowanceTile extends StatelessWidget {
-  const _AllowanceTile(this.rule, this.controller, {super.key});
+  const _AllowanceTile(this.rule, this.controller, this.onEnabled, {super.key});
   final WalletAllowance rule;
   final LedgerController controller;
+  final Future<void> Function(BuildContext) onEnabled;
 
   String get member =>
       controller.members
@@ -187,6 +188,7 @@ class _AllowanceTile extends StatelessWidget {
         await controller.deleteAllowance(rule);
       } else {
         await controller.toggleAllowance(rule);
+        if (!rule.enabled && context.mounted) await onEnabled(context);
       }
     } on StateError catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));

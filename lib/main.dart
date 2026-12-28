@@ -9,7 +9,6 @@ import 'data/app_database.dart';
 import 'data/ledger_controller.dart';
 import 'data/ledger_repository.dart';
 import 'services/diagnostic_log.dart';
-import 'services/notification_service.dart';
 import 'services/snapshot_service.dart';
 import 'theme/app_theme.dart';
 
@@ -70,17 +69,6 @@ class _OneEntryBootstrapState extends State<OneEntryBootstrap> {
       await SnapshotService.createIfDue(controller);
     } catch (error, stackTrace) {
       debugPrint('Automatic snapshot failed: $error\n$stackTrace');
-    }
-    try {
-      await NotificationService.initialize();
-      await NotificationService.scheduleDaily(
-        enabled: controller.dailyReminderEnabled,
-        hour: controller.dailyReminderHour,
-        minute: controller.dailyReminderMinute,
-      );
-      await NotificationService.scheduleRecurringCheck();
-    } catch (error, stackTrace) {
-      debugPrint('Notification initialization failed: $error\n$stackTrace');
     }
   }
 

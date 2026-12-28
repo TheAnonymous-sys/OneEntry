@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostics_page.dart';
+import 'reminder_trace.dart';
 
 import '../../data/ledger_controller.dart';
 import '../../data/ledger_repository.dart';
@@ -13,6 +15,7 @@ import '../../services/backup_service.dart';
 import '../../services/diagnostic_log.dart';
 import '../../services/launcher_icon_service.dart';
 import '../../services/notification_service.dart';
+import '../../services/quick_entry_bar.dart';
 import '../../services/snapshot_service.dart';
 import '../../services/update_service.dart';
 
@@ -137,9 +140,6 @@ class _DataHealthPageState extends State<_DataHealthPage> {
 class _SettingsPageState extends State<SettingsPage>
     with WidgetsBindingObserver {
   bool? _exactAlarmAllowed;
-  bool _waitingForExactAlarmPermission = false;
-  int? _pendingReminderHour;
-  int? _pendingReminderMinute;
   List<LedgerSnapshotInfo>? _snapshots;
   DailyReminderStatus? _dailyReminderStatus;
   String _launcherIconMode = 'theme';
@@ -152,6 +152,7 @@ class _SettingsPageState extends State<SettingsPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    NotificationService.changes.addListener(_refreshReminderStatus);
     _refreshExactAlarmAccess();
     _refreshSnapshots();
     _refreshReminderStatus();
@@ -162,6 +163,7 @@ class _SettingsPageState extends State<SettingsPage>
 
   @override
   void dispose() {
+    NotificationService.changes.removeListener(_refreshReminderStatus);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -169,12 +171,7 @@ class _SettingsPageState extends State<SettingsPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) return;
-    if (_waitingForExactAlarmPermission) {
-      _waitingForExactAlarmPermission = false;
-      _finishExactAlarmPermissionRequest();
-    } else {
-      _refreshExactAlarmAccess();
-    }
+    _refreshExactAlarmAccess();
     _refreshReminderStatus();
   }
 
@@ -232,23 +229,66 @@ class _SettingsPageState extends State<SettingsPage>
                         ),
                         onTap: _pickReminderTime,
                       ),
-                    if (widget.controller.dailyReminderEnabled &&
-                        _exactAlarmAllowed == false)
+                    ListTile(
+                      title: const Text('添加到系统日历'),
+                      subtitle: const Text('由日历独立提醒，可在一笔关闭时使用'),
+                      trailing: const Icon(Icons.calendar_month_outlined),
+                      onTap: _openCalendarDraft,
+                    ),
+                    ValueListenableBuilder<QuickEntryMode>(
+                      valueListenable: QuickEntryBar.instance.mode,
+                      builder: (context, mode, child) => ListTile(
+                        title: const Text('常驻快捷记账'),
+                        subtitle: Text(switch (mode) {
+                          QuickEntryMode.off => '已关闭 · 从通知栏快速记一笔',
+                          QuickEntryMode.shortcut => '仅显示记账入口',
+                          QuickEntryMode.amounts => '显示记账入口和当日公开收支',
+                        }),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => _pickQuickEntry(mode),
+                      ),
+                    ),
+                    ListTile(
+                      title: const Text('提醒权限指南'),
+                      subtitle: const Text('通知、自启动与后台耗电设置'),
+                      trailing: const Icon(Icons.help_outline),
+                      onTap: _showReminderGuide,
+                    ),
+                    ExpansionTile(
+                      title: const Text('高级提醒设置'),
+                      children: [
+                        ListTile(
+                          title: const Text('通知与锁屏测试'),
+                          subtitle: Text(_probeSubtitle()),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: _diagnose,
+                        ),
+                        if (const bool.fromEnvironment('ONEENTRY_TRACE'))
+                          ListTile(
+                            title: const Text('提醒日志'),
+                            subtitle: const Text('查看闹钟回调、通知提交和应用打开时间'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: _openTrace,
+                          ),
+                      ],
+                    ),
+                    SwitchListTile(
+                      title: const Text('系统闹钟模式（实验）'),
+                      subtitle: const Text('仅用于每日提醒和新测试。可能显示为手机的下一次闹钟，并增加耗电。'),
+                      value: _dailyReminderStatus?.useAlarmClock ?? false,
+                      onChanged: _dailyReminderStatus == null
+                          ? null
+                          : _toggleAlarmClock,
+                    ),
+                    if (_exactAlarmAllowed == false)
                       ListTile(
-                        leading: const Icon(
-                          Icons.warning_amber_rounded,
-                          color: Color(0xFFE67E22),
-                        ),
                         title: const Text('提升提醒准时性（可选）'),
-                        subtitle: const Text('未授权时仍会提醒，但系统可能延迟；点击授权'),
-                        onTap: () => _requestExactAlarmPermission(
-                          hour: widget.controller.dailyReminderHour,
-                          minute: widget.controller.dailyReminderMinute,
-                        ),
+                        subtitle: const Text('当前使用普通闹钟，系统可能延迟'),
+                        onTap: _requestExactAlarmPermission,
                       ),
                     ListTile(
                       title: const Text('周期账目管理'),
-                      subtitle: const Text('管理重复收支和定期荷包分配'),
+                      subtitle: const Text('按天、周、月或年管理重复账目'),
                       trailing: Text(
                         '${widget.controller.recurringRules.length + widget.controller.walletAllowances.length} 笔  ›',
                       ),
@@ -637,23 +677,233 @@ class _SettingsPageState extends State<SettingsPage>
     }
     final DailyReminderStatus? status = _dailyReminderStatus;
     if (status == null) return '正在读取提醒状态…';
-    final bool latestTriggerWasNotShown =
-        status.lastTriggeredAt != null &&
-        (status.lastShownAt == null ||
-            status.lastTriggeredAt!.isAfter(status.lastShownAt!));
-    final List<String> parts = <String>[
-      if (status.nextAt != null) '下次 ${_formatSnapshotTime(status.nextAt!)}',
-      if (latestTriggerWasNotShown)
-        '上次触发但未显示 ${_formatSnapshotTime(status.lastTriggeredAt!)}',
-      if (!latestTriggerWasNotShown && status.lastShownAt != null)
-        '上次成功 ${_formatSnapshotTime(status.lastShownAt!)}',
+    final mode = switch (status.dailyMode) {
+      'clock' => '系统闹钟',
+      'true' => '精确闹钟',
+      'false' => '普通闹钟',
+      _ => '模式未知',
+    };
+    return <String>[
+      if (status.enabled == false) '系统通知或记账提醒渠道已关闭',
+      if (status.error != null) status.error!,
+      if (status.nextAt != null && status.count == 1)
+        '每天重复 · $mode · 下次计划 ${_formatSnapshotTime(status.nextAt!)}'
+      else if (status.error == null)
+        '每日计划异常，请在高级提醒设置中重新安排',
+      if (status.submittedAt != null &&
+          (status.observedAt == null ||
+              status.submittedAt!.isAfter(status.observedAt!)))
+        '最近提交 ${_formatSnapshotTime(status.submittedAt!)}（未核实显示）'
+      else if (status.observedAt != null)
+        '上次在通知栏检测到 ${_formatSnapshotTime(status.observedAt!)}',
+    ].join('；');
+  }
+
+  Future<void> _pickQuickEntry(QuickEntryMode current) async {
+    final selected = await showModalBottomSheet<QuickEntryMode>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: Text(
+                  '常驻快捷记账',
+                  style: Theme.of(sheet).textTheme.titleLarge,
+                ),
+                subtitle: const Text('点击通知即可记账。清除通知或重启手机后，打开一笔可恢复。'),
+              ),
+              for (final item in const [
+                (QuickEntryMode.shortcut, '仅显示记账入口', '不在通知中显示金额'),
+                (
+                  QuickEntryMode.amounts,
+                  '显示入口和当日收支',
+                  '解锁后可见，仅汇总所有人可见的收支，不含转账和余额调整',
+                ),
+                (QuickEntryMode.off, '关闭', '保留每日提醒与周期账目通知'),
+              ])
+                ListTile(
+                  title: Text(item.$2),
+                  subtitle: Text(item.$3),
+                  trailing: item.$1 == current
+                      ? Icon(
+                          Icons.check,
+                          color: Theme.of(sheet).colorScheme.primary,
+                        )
+                      : null,
+                  onTap: () => Navigator.pop(sheet, item.$1),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final ok = await QuickEntryBar.instance.select(selected);
+    if (!mounted) return;
+    final message = !ok
+        ? '设置未完成，请检查系统通知和「快捷记账」渠道'
+        : switch (selected) {
+            QuickEntryMode.off => '已关闭常驻快捷记账',
+            QuickEntryMode.shortcut => '已开启，通知中不显示金额',
+            QuickEntryMode.amounts => '已开启，通知中会显示当日公开收支',
+          };
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _toggleAlarmClock(bool enabled) async {
+    if (enabled && _exactAlarmAllowed != true) {
+      await _requestExactAlarmPermission();
+      if (!mounted || _exactAlarmAllowed != true) return;
+    }
+    try {
+      await NotificationService.setAlarmClock(enabled);
+      if (mounted) await _refreshReminderStatus();
+    } on Object {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('无法切换系统闹钟模式，请检查权限')));
+    }
+  }
+
+  String _probeSubtitle() {
+    final status = _dailyReminderStatus;
+    if (status == null) return '正在读取提醒状态…';
+    if (status.probeDue == null) {
+      if (status.enabled == false) return '通知已关闭，点此检查权限';
+      if (status.error != null) return status.error!;
+      return '检查权限、立即发送或两分钟后提醒';
+    }
+    final mode = switch (status.probeMode) {
+      'alarmClock' => status.clockConfirmed ? '系统闹钟（已核对）' : '系统闹钟（未核实）',
+      'exactAllowWhileIdle' => '精确闹钟',
+      'inexactAllowWhileIdle' => '普通闹钟',
+      _ => '模式未知',
+    };
+    final scheduled = '$mode · ${_formatSnapshotTime(status.probeDue!)}';
+    if (status.probeObserved != null) {
+      return '$scheduled，${_formatSnapshotTime(status.probeObserved!)} 检测到通知';
+    }
+    if (DateTime.now().isBefore(status.probeDue!) && status.probePending) {
+      return '$scheduled，请锁屏等待';
+    }
+    return status.probePending
+        ? '$scheduled，已过计划时间，插件仍保留任务'
+        : '$scheduled，未检测到通知，可能已被清除';
+  }
+
+  void _openTrace() {
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const ReminderTracePage(),
+    );
+    Navigator.of(context).push(route);
+  }
+
+  Future<void> _diagnose() async {
+    await _refreshReminderStatus();
+    await _refreshExactAlarmAccess();
+    if (!mounted) return;
+    final status = _dailyReminderStatus;
+    final info = [
+      if (status?.enabled == false)
+        '系统通知或提醒渠道已关闭'
+      else if (status?.enabled == true)
+        '通知已开启',
+      if (status?.restricted == true) '系统已限制后台运行',
+      if (_exactAlarmAllowed != null)
+        _exactAlarmAllowed! ? '可用精确闹钟' : '普通闹钟可能延迟',
+      if (status?.useAlarmClock == true && _exactAlarmAllowed == true)
+        '新测试将使用系统闹钟',
+      if (status?.channelLabel != null) status!.channelLabel!,
+      if (status?.error != null) status!.error!,
     ];
-    return parts.isEmpty ? '已开启，等待系统调度' : parts.join('；');
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                title: const Text('通知与锁屏测试'),
+                subtitle: Text(info.join('，')),
+              ),
+              ListTile(
+                title: const Text('立即发送测试'),
+                subtitle: const Text('检查声音、悬浮和通知栏显示'),
+                onTap: () => Navigator.pop(sheet, 'now'),
+              ),
+              ListTile(
+                title: const Text('两分钟后测试'),
+                subtitle: const Text('锁屏等待，先别清除通知。再打开此页检查结果。重复测试将替换上一次计划。'),
+                onTap: () => Navigator.pop(sheet, 'delay'),
+              ),
+              ListTile(
+                title: const Text('系统通知设置'),
+                onTap: () => Navigator.pop(sheet, 'settings'),
+              ),
+              ListTile(
+                title: const Text('重新安排提醒'),
+                subtitle: const Text('保留时间设置和测试计划'),
+                onTap: () => Navigator.pop(sheet, 'retry'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      if (choice == 'settings') {
+        await NotificationService.openSettings();
+        return;
+      }
+      if (choice == 'retry') {
+        await NotificationService.scheduleRecurringCheck(refresh: true);
+        await _refreshReminderStatus();
+        if (!mounted) return;
+        messenger.showSnackBar(
+          SnackBar(content: Text(_dailyReminderStatus?.error ?? '已重新检查提醒计划')),
+        );
+        return;
+      }
+      if (!await NotificationService.requestPermission()) {
+        if (mounted) _showNotificationSettingsMessage();
+        return;
+      }
+      await DiagnosticLog.run(
+        DiagnosticEvent.test,
+        () => NotificationService.test(delayed: choice == 'delay'),
+      );
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(choice == 'delay' ? '测试已安排，请锁屏等待约两分钟' : '已提交通知，请检查通知栏'),
+        ),
+      );
+    } on Object {
+      if (mounted)
+        messenger.showSnackBar(
+          const SnackBar(content: Text('无法执行，请检查系统通知和闹钟权限')),
+        );
+    } finally {
+      if (mounted) await _refreshReminderStatus();
+    }
   }
 
   Future<void> _refreshSnapshots() async {
     try {
-      final List<LedgerSnapshotInfo> snapshots = await SnapshotService.list();
+      final List<LedgerSnapshotInfo> snapshots = await DiagnosticLog.run(
+        DiagnosticEvent.snapshotList,
+        () => SnapshotService.list(),
+      );
       if (mounted) setState(() => _snapshots = snapshots);
     } on Object {
       if (mounted) setState(() => _snapshots = <LedgerSnapshotInfo>[]);
@@ -666,8 +916,13 @@ class _SettingsPageState extends State<SettingsPage>
           await NotificationService.dailyReminderStatus();
       if (mounted) setState(() => _dailyReminderStatus = status);
     } on Object {
-      if (mounted)
-        setState(() => _dailyReminderStatus = const DailyReminderStatus());
+      if (mounted) {
+        setState(
+          () => _dailyReminderStatus = const DailyReminderStatus(
+            error: '无法读取提醒状态',
+          ),
+        );
+      }
     }
   }
 
@@ -693,6 +948,52 @@ class _SettingsPageState extends State<SettingsPage>
     setState(() => _exactAlarmAllowed = exactAlarm);
   }
 
+  Future<void> _openCalendarDraft() async {
+    final c = widget.controller;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: c.dailyReminderHour,
+        minute: c.dailyReminderMinute,
+      ),
+      helpText: '选择日历提醒时间',
+    );
+    if (!mounted || time == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('在日历中创建记账提醒？'),
+        content: Text(
+          '将打开日历，预填「记账提醒」和每天 ${time.format(context)}。'
+          '请核对「每天重复」和「开始时提醒」后保存，并允许日历发送通知。\n\n'
+          '一笔不会读取日历或写入账目。若选择云端日历，日程可能同步到账号。'
+          '之后请在日历里修改或删除，重复添加或同时开启一笔提醒可能收到多条通知。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('打开日历'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final opened = await NotificationService.openDailyCalendarDraft(
+      time.hour,
+      time.minute,
+    );
+    if (!mounted || opened) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('无法打开日历，请手动创建每天 ${time.format(context)} 的日程，设为开始时提醒'),
+      ),
+    );
+  }
+
   Future<void> _toggleDailyReminder(bool enabled) async {
     if (enabled && !await NotificationService.requestPermission()) {
       if (mounted) _showNotificationSettingsMessage();
@@ -701,11 +1002,40 @@ class _SettingsPageState extends State<SettingsPage>
     }
     await _applyDailyReminder(enabled: enabled);
     await _refreshExactAlarmAccess();
-    if (enabled && _exactAlarmAllowed == false && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('提醒已开启；未授权准时提醒时可能有少量延迟')));
-    }
+    if (!enabled || !mounted) return;
+    const key = 'reminder.guide.v1';
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || prefs.getBool(key) == true) return;
+    await _showReminderGuide();
+    await prefs.setBool(key, true);
+  }
+
+  Future<void> _showReminderGuide() async {
+    final settings = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        scrollable: true,
+        title: const Text('让提醒准时出现'),
+        content: const Text(
+          '1. 在系统通知设置中允许一笔发送通知，检查「记账提醒」渠道。\n\n'
+          '2. 如需准时提醒，请允许「闹钟与提醒」。未授权时仍可使用普通提醒，可能延迟。\n\n'
+          '3. 如果只有打开一笔才收到提醒，可在手机设置中搜索「自启动」并允许一笔启动。'
+          '在 vivo 手机上还可将一笔的后台耗电管理设为「允许」，可能增加耗电。\n\n'
+          '仍有漏提醒时，可尝试系统闹钟模式，并在高级提醒设置中进行锁屏测试。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('通知设置'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+    if (settings == true && mounted) await NotificationService.openSettings();
   }
 
   Future<void> _applyDailyReminder({
@@ -716,11 +1046,6 @@ class _SettingsPageState extends State<SettingsPage>
     final int nextHour = hour ?? widget.controller.dailyReminderHour;
     final int nextMinute = minute ?? widget.controller.dailyReminderMinute;
     await widget.controller.setDailyReminder(
-      enabled: enabled,
-      hour: nextHour,
-      minute: nextMinute,
-    );
-    await NotificationService.scheduleDaily(
       enabled: enabled,
       hour: nextHour,
       minute: nextMinute,
@@ -745,36 +1070,22 @@ class _SettingsPageState extends State<SettingsPage>
     await _refreshExactAlarmAccess();
   }
 
-  Future<void> _requestExactAlarmPermission({
-    required int hour,
-    required int minute,
-  }) async {
-    _pendingReminderHour = hour;
-    _pendingReminderMinute = minute;
-    _waitingForExactAlarmPermission = true;
-    await NotificationService.openExactAlarmSettings();
-  }
-
-  Future<void> _finishExactAlarmPermissionRequest() async {
-    final bool allowed = await NotificationService.canScheduleExactAlarms();
-    if (mounted) setState(() => _exactAlarmAllowed = allowed);
-    if (!allowed) {
-      _pendingReminderHour = null;
-      _pendingReminderMinute = null;
-      if (mounted) _showExactAlarmSettingsMessage();
-      return;
-    }
-    final int hour =
-        _pendingReminderHour ?? widget.controller.dailyReminderHour;
-    final int minute =
-        _pendingReminderMinute ?? widget.controller.dailyReminderMinute;
-    _pendingReminderHour = null;
-    _pendingReminderMinute = null;
-    await _applyDailyReminder(enabled: true, hour: hour, minute: minute);
-    if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('已开启准时的每日记账提醒')));
+  Future<void> _requestExactAlarmPermission() async {
+    try {
+      await NotificationService.openExactAlarmSettings();
+      await NotificationService.scheduleRecurringCheck(refresh: true);
+      await _refreshExactAlarmAccess();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_exactAlarmAllowed == true ? '已获得精确闹钟权限' : '将继续使用普通闹钟'),
+        ),
+      );
+    } on Object {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('无法打开闹钟设置，请在系统设置中检查')));
     }
   }
 
@@ -785,21 +1096,6 @@ class _SettingsPageState extends State<SettingsPage>
         action: SnackBarAction(
           label: '打开设置',
           onPressed: NotificationService.openSettings,
-        ),
-      ),
-    );
-  }
-
-  void _showExactAlarmSettingsMessage() {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('需要允许「闹钟和提醒」才能按时通知'),
-        action: SnackBarAction(
-          label: '打开设置',
-          onPressed: () => _requestExactAlarmPermission(
-            hour: widget.controller.dailyReminderHour,
-            minute: widget.controller.dailyReminderMinute,
-          ),
         ),
       ),
     );
