@@ -1,0 +1,19 @@
+name: Release 111
+on:
+  push:
+    branches: [codex/promote-111]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Inspect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases"
+          gh api "$api?per_page=100" --jq '[.[]|select(.draft==false and (.prerelease==false or .tag_name=="preview-build-111"))|{tag_name,id,name,prerelease,published_at}][:6]'
+          gh api "$api/latest" --jq '.body' | head -c 2500
+          gh api "$api/tags/preview-build-111" --jq '[.assets[]|{id,name,size}]'
