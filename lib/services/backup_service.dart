@@ -69,7 +69,7 @@ class BackupService {
     LedgerController controller, {
     ImportSource source = ImportSource.automatic,
     Future<bool> Function(BackupSummary summary)? confirmRestore,
-    Future<bool> Function(String preview)? confirmPayment,
+Future<TonglvImportBundle?> Function(TonglvImportBundle,Set<String>)? reviewPayment,
   }) async {
     final PickedDocument? document = await SystemFileService.open(
       mimeTypes: const <String>[
@@ -86,30 +86,18 @@ class BackupService {
     await SnapshotService.create(controller, reason: 'before_import');
     Future<String?> importTable(TonglvImportBundle bundle) async {
       final platform = bundle.platform;
-      if (platform != null) {
-        final totals = bundle.entries.fold<(int, int)>((0, 0), (sum, e) {
-          final cents = (e.amount * 100).round();
-          return cents > 0
-              ? (sum.$1 + cents, sum.$2)
-              : (sum.$1, sum.$2 - cents);
-        });
-        final summary = [
-          '$platform · 候选 ${bundle.entries.length} 笔（去重前）',
-          '收入 ¥${(totals.$1 / 100).toStringAsFixed(2)}，支出 ¥${(totals.$2 / 100).toStringAsFixed(2)}',
-          for (final item in bundle.exclusions.entries)
-            '跳过 ${item.value} 条：${item.key}',
-          '账户：${bundle.accounts.map((a) => a.name).join('、')}',
-          '同名账户直接入账，其余新建。会改变账户余额与公共资金，历史支出可能造成负余额。仅按平台单号去重，手记及其他来源可能重叠。',
-        ].join('\n');
-        if (confirmPayment == null || !await confirmPayment(summary))
-          return null;
-      }
+if(platform!=null){
+if(reviewPayment==null)throw StateError('支付账单需要先核对');
+final decision=await reviewPayment(bundle,await controller.knownPayments());
+if(decision==null)return null;
+bundle=decision;
+}
       final result = await controller.importTonglv(
         bundle,
         sourceApp: 'generic_table',
         sourceLabel: platform ?? '通用表格导入',
       );
-      return '${platform ?? '自动识别'}导入 ${result.imported} 条，跳过重复 ${result.skipped} 条，新增账户 ${result.accounts} 个';
+return '${platform??'自动识别'}导入 ${result.imported} 条，已匹配 ${bundle.matches.length} 条，跳过重复 ${result.skipped} 条，新增账户 ${result.accounts} 个';
     }
 
     Uint8List jsonBytes;

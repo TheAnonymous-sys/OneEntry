@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'payment_review.dart';
 import 'diagnostics_page.dart';
 import 'repair_details.dart';
 import 'balance_review_page.dart';
@@ -1727,27 +1728,10 @@ class _SettingsPageState extends State<SettingsPage>
         () => BackupService.importBackup(
           widget.controller,
           source: source,
-          confirmPayment: (summary) async {
-            if (!mounted) return false;
-            return await showDialog<bool>(
-                  context: context,
-                  builder: (ctx) => AlertDialog(
-                    title: const Text('核对账单导入范围'),
-                    content: SingleChildScrollView(child: Text(summary)),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, false),
-                        child: const Text('取消'),
-                      ),
-                      FilledButton(
-                        onPressed: () => Navigator.pop(ctx, true),
-                        child: const Text('追加流水'),
-                      ),
-                    ],
-                  ),
-                ) ??
-                false;
-          },
+reviewPayment:(bundle,known)async{
+if(!mounted)return null;
+return reviewPaymentBill(context,widget.controller,bundle,known);
+},
           confirmRestore: (BackupSummary summary) async {
             if (!mounted) return false;
             final String time = summary.exportedAt == null

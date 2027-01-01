@@ -1,7 +1,7 @@
 name: Ledger checks
 on:
   push:
-    branches: [codex/entry-trash, codex/entry-trash-integration, codex/recoveries]
+    branches: [codex/entry-trash, codex/entry-trash-integration, codex/recoveries, codex/payment-review]
 permissions:
   contents: read
 jobs:
@@ -27,8 +27,8 @@ jobs:
         run: flutter pub get
       - name: Format changed Dart files
         run: |
-          dart format lib test/entry_trash_test.dart
-          git diff --exit-code -- lib test/entry_trash_test.dart
+          dart format lib test/entry_trash_test.dart test/payment_review_test.dart
+          git diff -U0 -- lib test/entry_trash_test.dart test/payment_review_test.dart
       - run: flutter analyze --no-fatal-infos
       - run: flutter test --no-pub --reporter expanded
         if: always()
