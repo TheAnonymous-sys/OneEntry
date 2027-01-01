@@ -439,9 +439,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ],
             ),
             bottomNavigationBar: AnimatedSwitcher(
-duration: const Duration(milliseconds: 140),
-reverseDuration: Duration.zero,
-layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
+              duration: const Duration(milliseconds: 140),
+              reverseDuration: Duration.zero,
+              layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
               transitionBuilder: (Widget child, Animation<double> animation) =>
                   SlideTransition(
                     position:
@@ -1427,7 +1427,7 @@ layoutBuilder: (current, _) => current ?? const SizedBox.shrink(),
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: Text('删除 ${entries.length} 笔账目？'),
-content: const Text('余额将同步调整，可在设置里的账目回收站恢复。'),
+        content: const Text('余额将同步调整，可在设置里的账目回收站恢复。'),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -1654,7 +1654,7 @@ class _SummaryCard extends StatelessWidget {
                               loadingBudget
                                   ? '正在读取预算…'
                                   : hasBudget
-? '${month ?? ''}月预算\n¥${budget!.toStringAsFixed(2)}'
+                                  ? '${month ?? ''}月预算\n¥${budget!.toStringAsFixed(2)}'
                                   : '${month ?? ''}月未设置预算',
 
                               style: const TextStyle(
@@ -1666,11 +1666,11 @@ class _SummaryCard extends StatelessWidget {
                           ),
                           if (!loadingBudget && hasBudget) ...<Widget>[
                             const SizedBox(width: 10),
-Expanded(
+                            Expanded(
                               child: Text(
                                 over
-? '超支\n¥${(spent - budget!).toStringAsFixed(2)}'
-: '剩余\n¥${(budget! - spent).toStringAsFixed(2)}',
+                                    ? '超支\n¥${(spent - budget!).toStringAsFixed(2)}'
+                                    : '剩余\n¥${(budget! - spent).toStringAsFixed(2)}',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -1736,15 +1736,18 @@ class _SummaryValue extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-FittedBox(fit: BoxFit.scaleDown, child: Text(
-          value.toStringAsFixed(2),
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 24,
-            fontWeight: FontWeight.w700,
-            fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            value.toStringAsFixed(2),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 24,
+              fontWeight: FontWeight.w700,
+              fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+            ),
           ),
-)),
+        ),
       ],
     ),
   );
@@ -1852,8 +1855,9 @@ class _EntryTile extends StatelessWidget {
       if (entry.outsideBudget) '预算外',
       if (entry.note.isNotEmpty) entry.note,
     ].join(' · ');
-final bool enlarged = MediaQuery.textScalerOf(context).scale(16) > 24 ||
- MediaQuery.sizeOf(context).width < 320;
+    final bool enlarged =
+        MediaQuery.textScalerOf(context).scale(16) > 24 ||
+        MediaQuery.sizeOf(context).width < 320;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: SwipeActionTile(
@@ -2059,25 +2063,56 @@ final bool enlarged = MediaQuery.textScalerOf(context).scale(16) > 24 ||
                       ],
                     ),
                   ),
-title: Wrap(
- alignment: WrapAlignment.spaceBetween,
- crossAxisAlignment: WrapCrossAlignment.center,
- spacing: 8,
- children: [
- Text(titleText, style: const TextStyle(fontSize: 15,fontWeight: FontWeight.w700)),
- FittedBox(fit: BoxFit.scaleDown,child: Text(amountText,
- style: TextStyle(fontSize:16,fontWeight:FontWeight.w700,color:kindColor,
- fontFeatures: const [FontFeature.tabularFigures()]))),
- ],
-),
-subtitle: Wrap(
- alignment: WrapAlignment.spaceBetween,
- spacing: 8,
- children: [
- if(noteText.isNotEmpty) Text(noteText,maxLines:2,overflow:TextOverflow.ellipsis),
- if(accountText.isNotEmpty) Text(accountText, maxLines:2,overflow:TextOverflow.ellipsis,style:TextStyle(fontSize:11,color:Theme.of(context).colorScheme.onSurfaceVariant)),
- ],
-),
+                  title: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      Text(
+                        titleText,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          amountText,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: kindColor,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  subtitle: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 8,
+                    children: [
+                      if (noteText.isNotEmpty)
+                        Text(
+                          noteText,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      if (accountText.isNotEmpty)
+                        Text(
+                          accountText,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Theme.of(
+                              context,
+                            ).colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
         ),
       ),
@@ -2089,7 +2124,9 @@ subtitle: Wrap(
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: const Text('删除这笔账目？'),
-content: Text('${entry.note.isEmpty ? entry.category : entry.note}\n可在设置里的账目回收站恢复。'),
+        content: Text(
+          '${entry.note.isEmpty ? entry.category : entry.note}\n可在设置里的账目回收站恢复。',
+        ),
         actions: <Widget>[
           TextButton(
             onPressed: () => Navigator.pop(context, false),

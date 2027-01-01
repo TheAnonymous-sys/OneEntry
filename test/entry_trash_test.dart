@@ -12,28 +12,35 @@ void main() {
     addTearDown(app.close);
     final repo = LedgerRepository(app);
     final db = await app.database;
-    Future<int> cash() async => (await db.rawQuery(
-      'SELECT balance_minor FROM accounts WHERE id = 1',
-    )).single['balance_minor'] as int;
+    Future<int> cash() async =>
+        (await db.rawQuery(
+              'SELECT balance_minor FROM accounts WHERE id = 1',
+            )).single['balance_minor']
+            as int;
 
     final initial = await cash();
-    final entry = await repo.addEntry(LedgerEntry(
-      id: 0,
-      type: EntryType.expense,
-      amount: 12.34,
-      category: '餐饮',
-      occurredAt: DateTime.now(),
-      note: '午餐',
-      accountId: 1,
-      memberIds: [1],
-      walletSources: [WalletSource(sourceMemberId: null, amount: 12.34)],
-    ));
+    final entry = await repo.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.expense,
+        amount: 12.34,
+        category: '餐饮',
+        occurredAt: DateTime.now(),
+        note: '午餐',
+        accountId: 1,
+        memberIds: [1],
+        walletSources: [WalletSource(sourceMemberId: null, amount: 12.34)],
+      ),
+    );
     expect(await cash(), initial - 1234);
     await repo.deleteEntries([entry, entry]);
     expect(await cash(), initial);
     final stamp = (await repo.trashEntries()).single['deleted_at'] as int;
     await db.update('accounts', {'archived_at': 1}, where: 'id = 1');
-    await expectLater(repo.resolveTrash(entry.id, stamp, restore: true), throwsStateError);
+    await expectLater(
+      repo.resolveTrash(entry.id, stamp, restore: true),
+      throwsStateError,
+    );
     expect(await repo.trashEntries(), hasLength(1));
     await db.update('accounts', {'archived_at': null}, where: 'id = 1');
     await repo.resolveTrash(entry.id, stamp, restore: true);

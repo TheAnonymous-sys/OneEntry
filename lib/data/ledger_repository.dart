@@ -1571,8 +1571,12 @@ class LedgerRepository {
   }
 
   static const _trashChildren = [
-    'transaction_members', 'transaction_fundings', 'transaction_recorders',
-    'transaction_wallet_sources', 'transaction_visible_members', 'member_debts',
+    'transaction_members',
+    'transaction_fundings',
+    'transaction_recorders',
+    'transaction_wallet_sources',
+    'transaction_visible_members',
+    'member_debts',
   ];
 
   Future<void> _ensureTrash(DatabaseExecutor db) => db.execute('''
@@ -1586,21 +1590,39 @@ class LedgerRepository {
   Future<List<Map<String, Object?>>> trashEntries() async {
     final db = await _appDatabase.database;
     await _ensureTrash(db);
-    return db.query('entry_trash',
-      columns: ['id', 'label', 'type', 'amount_minor', 'local_date', 'deleted_at'],
+    return db.query(
+      'entry_trash',
+      columns: [
+        'id',
+        'label',
+        'type',
+        'amount_minor',
+        'local_date',
+        'deleted_at',
+      ],
       orderBy: 'deleted_at DESC, id DESC',
     );
   }
 
-  Future<void> resolveTrash(int id, int deletedAt, {required bool restore}) async {
+  Future<void> resolveTrash(
+    int id,
+    int deletedAt, {
+    required bool restore,
+  }) async {
     final db = await _appDatabase.database;
     await db.transaction((txn) async {
       const filter = 'id = ? AND deleted_at = ?';
       final args = [id, deletedAt];
-      final rows = await txn.query('entry_trash', where: filter, whereArgs: args);
+      final rows = await txn.query(
+        'entry_trash',
+        where: filter,
+        whereArgs: args,
+      );
       if (rows.isEmpty) return;
       if (restore) {
-        final data = jsonDecode(rows.single['payload'] as String) as Map<String, dynamic>;
+        final data =
+            jsonDecode(rows.single['payload'] as String)
+                as Map<String, dynamic>;
         for (final table in ['transactions', ..._trashChildren]) {
           for (final row in data[table] as List) {
             await txn.insert(table, Map<String, Object?>.from(row as Map));
@@ -1609,18 +1631,37 @@ class LedgerRepository {
         final entry = (await _entryById(txn, id))!;
         final fundings = await _resolveFundings(txn, entry);
         if (entry.toAccountId != null) {
-          await _validateFundingAccount(txn, EntryType.income, entry.toAccountId!);
+          await _validateFundingAccount(
+            txn,
+            EntryType.income,
+            entry.toAccountId!,
+          );
         }
         await _applyBalance(txn, entry, 1, fundings: fundings);
-        await _applyWalletBalances(txn, entry.type, entry.walletSources.isNotEmpty
-            ? entry.walletSources
-            : _resolvedWalletSources(entry, _resolvedMemberShares(entry)), 1);
+        await _applyWalletBalances(
+          txn,
+          entry.type,
+          entry.walletSources.isNotEmpty
+              ? entry.walletSources
+              : _resolvedWalletSources(entry, _resolvedMemberShares(entry)),
+          1,
+        );
         final uuid = data['transactions'][0]['uuid'] as String;
-        await txn.update('entry_history', {'transaction_id': id},
-          where: 'transaction_uuid = ?', whereArgs: [uuid]);
-        await _insertHistory(txn, transactionId: id, transactionUuid: uuid,
-          action: 'restored', actorMemberId: null, summary: '从回收站恢复',
-          occurredAt: DateTime.now().millisecondsSinceEpoch);
+        await txn.update(
+          'entry_history',
+          {'transaction_id': id},
+          where: 'transaction_uuid = ?',
+          whereArgs: [uuid],
+        );
+        await _insertHistory(
+          txn,
+          transactionId: id,
+          transactionUuid: uuid,
+          action: 'restored',
+          actorMemberId: null,
+          summary: '从回收站恢复',
+          occurredAt: DateTime.now().millisecondsSinceEpoch,
+        );
       }
       await txn.delete('entry_trash', where: filter, whereArgs: args);
     });
@@ -1656,7 +1697,9 @@ class LedgerRepository {
     final snapshot = <String, Object?>{'transactions': rows};
     for (final table in _trashChildren) {
       snapshot[table] = await txn.query(
-        table, where: 'transaction_id = ?', whereArgs: [entry.id],
+        table,
+        where: 'transaction_id = ?',
+        whereArgs: [entry.id],
       );
     }
     await txn.insert('entry_trash', {

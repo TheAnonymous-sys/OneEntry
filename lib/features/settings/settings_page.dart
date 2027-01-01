@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'diagnostics_page.dart';
 import 'repair_details.dart';
@@ -192,12 +193,14 @@ class _SettingsPageState extends State<SettingsPage>
   AppVersionInfo? _appVersion;
   bool _checkingUpdate = false;
   String _updateStatus = '手动检查 GitHub Releases；不会后台联网';
-  bool _smartRecall=true;
-Future<void> _loadRecall() async {
-final prefs=await SharedPreferences.getInstance();
-if(mounted)setState(()=>_smartRecall=prefs.getBool('smart_recall')??true);
-}
-String _databasePath = '正在读取…';
+  bool _smartRecall = true;
+  Future<void> _loadRecall() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted)
+      setState(() => _smartRecall = prefs.getBool('smart_recall') ?? true);
+  }
+
+  String _databasePath = '正在读取…';
 
   @override
   void initState() {
@@ -210,7 +213,7 @@ String _databasePath = '正在读取…';
     _refreshLauncherIconMode();
     _loadAppVersion();
     _loadDatabasePath();
-_loadRecall();
+    _loadRecall();
   }
 
   @override
@@ -241,12 +244,16 @@ _loadRecall();
                 _Section(
                   title: '记账方式',
                   children: <Widget>[
-SwitchListTile(title:const Text('智能记忆'),subtitle:const Text('新账备注相同时，推荐上次的分类、金额和账户。仅使用本机可见账目。'),
-value:_smartRecall,onChanged:(enabled)async{
-final prefs=await SharedPreferences.getInstance();
-await prefs.setBool('smart_recall',enabled);
-if(mounted)setState(()=>_smartRecall=enabled);
-}),
+                    SwitchListTile(
+                      title: const Text('智能记忆'),
+                      subtitle: const Text('新账备注相同时，推荐上次的分类、金额和账户。仅使用本机可见账目。'),
+                      value: _smartRecall,
+                      onChanged: (enabled) async {
+                        final prefs = await SharedPreferences.getInstance();
+                        await prefs.setBool('smart_recall', enabled);
+                        if (mounted) setState(() => _smartRecall = enabled);
+                      },
+                    ),
                     ListTile(
                       title: const Text('多人金额分配'),
                       subtitle: const Text('新账默认使用，编辑时沿用原分配方式'),
@@ -402,14 +409,30 @@ if(mounted)setState(()=>_smartRecall=enabled);
                       trailing: const Icon(Icons.history_outlined),
                       onTap: _showSnapshots,
                     ),
-ExpansionTile(
- title:const Text('数据保存位置'),
- children:[ListTile(title:SelectableText(_databasePath,style:const TextStyle(fontFamily:'monospace')),
- trailing:IconButton(tooltip:'复制路径',icon:const Icon(Icons.copy_outlined),onPressed:()async{
- await Clipboard.setData(ClipboardData(text:_databasePath));
- if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('路径已复制')));
- }))],
-),
+                    ExpansionTile(
+                      title: const Text('数据保存位置'),
+                      children: [
+                        ListTile(
+                          title: SelectableText(
+                            _databasePath,
+                            style: const TextStyle(fontFamily: 'monospace'),
+                          ),
+                          trailing: IconButton(
+                            tooltip: '复制路径',
+                            icon: const Icon(Icons.copy_outlined),
+                            onPressed: () async {
+                              await Clipboard.setData(
+                                ClipboardData(text: _databasePath),
+                              );
+                              if (mounted)
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('路径已复制')),
+                                );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
                     ListTile(
                       title: const Text('数据导出'),
                       subtitle: Text(_backupSummary()),
@@ -1866,12 +1889,18 @@ class _TrashPageState extends State<_TrashPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('${action}这笔账目？'),
-        content: Text(restore
-            ? '将按原记账日期重新计入余额和统计。'
-            : '无法从回收站找回。已有操作历史和旧备份仍会保留。'),
+        content: Text(
+          restore ? '将按原记账日期重新计入余额和统计。' : '无法从回收站找回。已有操作历史和旧备份仍会保留。',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(action),
+          ),
         ],
       ),
     );
@@ -1879,13 +1908,19 @@ class _TrashPageState extends State<_TrashPage> {
     setState(() => busy = true);
     try {
       await widget.controller.resolveTrash(
-        row['id'] as int, row['deleted_at'] as int, restore: restore,
+        row['id'] as int,
+        row['deleted_at'] as int,
+        restore: restore,
       );
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(error is StateError ? error.message : '操作失败，请检查原账户、成员和分类是否仍可用'),
-        ));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              error is StateError ? error.message : '操作失败，请检查原账户、成员和分类是否仍可用',
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) {
@@ -1900,46 +1935,57 @@ class _TrashPageState extends State<_TrashPage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('账目回收站')),
-    body: Column(children: [
-      const Padding(
-        padding: EdgeInsets.all(16),
-        child: Text('这里的账目不计入余额和统计，不自动过期。仅在本机保留，清空账本或覆盖恢复时会清除。'),
-      ),
-      Expanded(child: FutureBuilder<List<Map<String, Object?>>>(
-        future: entries,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) return const Center(child: Text('无法读取回收站'));
-          if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
-          final rows = snapshot.requireData;
-          if (rows.isEmpty) return const Center(child: Text('回收站是空的'));
-          return ListView.builder(
-            itemCount: rows.length,
-            itemBuilder: (context, index) {
-              final row = rows[index];
-              final amount = ((row['amount_minor'] as int) / 100).toStringAsFixed(2);
-              final date = DateTime.fromMillisecondsSinceEpoch(row['deleted_at'] as int);
-              final type = switch (row['type']) {
-                'income' => '收入',
-                'transfer' => '转账',
-                _ => '支出',
-              };
-              return ListTile(
-                title: Text('$type ¥$amount  ${row['label']}'),
-                subtitle: Text("记账 ${row['local_date']}\n删除 ${date.toString().substring(0, 16)}"),
-                isThreeLine: true,
-                trailing: PopupMenuButton<bool>(
-                  enabled: !busy,
-                  onSelected: (restore) => act(row, restore),
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: true, child: Text('恢复')),
-                    PopupMenuItem(value: false, child: Text('彻底删除')),
-                  ],
-                ),
+    body: Column(
+      children: [
+        const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('这里的账目不计入余额和统计，不自动过期。仅在本机保留，清空账本或覆盖恢复时会清除。'),
+        ),
+        Expanded(
+          child: FutureBuilder<List<Map<String, Object?>>>(
+            future: entries,
+            builder: (context, snapshot) {
+              if (snapshot.hasError)
+                return const Center(child: Text('无法读取回收站'));
+              if (!snapshot.hasData)
+                return const Center(child: CircularProgressIndicator());
+              final rows = snapshot.requireData;
+              if (rows.isEmpty) return const Center(child: Text('回收站是空的'));
+              return ListView.builder(
+                itemCount: rows.length,
+                itemBuilder: (context, index) {
+                  final row = rows[index];
+                  final amount = ((row['amount_minor'] as int) / 100)
+                      .toStringAsFixed(2);
+                  final date = DateTime.fromMillisecondsSinceEpoch(
+                    row['deleted_at'] as int,
+                  );
+                  final type = switch (row['type']) {
+                    'income' => '收入',
+                    'transfer' => '转账',
+                    _ => '支出',
+                  };
+                  return ListTile(
+                    title: Text('$type ¥$amount  ${row['label']}'),
+                    subtitle: Text(
+                      "记账 ${row['local_date']}\n删除 ${date.toString().substring(0, 16)}",
+                    ),
+                    isThreeLine: true,
+                    trailing: PopupMenuButton<bool>(
+                      enabled: !busy,
+                      onSelected: (restore) => act(row, restore),
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(value: true, child: Text('恢复')),
+                        PopupMenuItem(value: false, child: Text('彻底删除')),
+                      ],
+                    ),
+                  );
+                },
               );
             },
-          );
-        },
-      )),
-    ]),
+          ),
+        ),
+      ],
+    ),
   );
 }
