@@ -275,6 +275,18 @@ class LedgerController extends ChangeNotifier {
     await initialize();
   }
 
+  Future<List<Map<String, Object?>>> trashEntries() =>
+      _repository.trashEntries();
+
+  Future<void> resolveTrash(
+    int id,
+    int deletedAt, {
+    required bool restore,
+  }) async {
+    await _repository.resolveTrash(id, deletedAt, restore: restore);
+    if (restore) await initialize();
+  }
+
   Future<void> deleteEntry(LedgerEntry entry) async {
     await DiagnosticLog.run(
       DiagnosticEvent.deleteEntry,

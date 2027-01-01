@@ -85,6 +85,12 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
 
+    expect(find.byTooltip('复制路径'), findsNothing);
+    await tester.ensureVisible(find.text('数据保存位置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('数据保存位置'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('复制路径'), findsOneWidget);
     expect(
       find.text('/data/user/0/com.junxu.yibi/databases/oneentry.db'),
       findsOneWidget,

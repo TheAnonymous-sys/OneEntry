@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/ledger_controller.dart';
 import '../../models/ledger_models.dart';
 import '../../theme/app_theme.dart';
@@ -97,10 +97,73 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
   String _frequency = 'month';
   DateTime _occurredAt = DateTime.now();
 
+  bool _smartRecall = false;
+  Future<void> _loadRecall() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (mounted)
+      setState(() => _smartRecall = prefs.getBool('smart_recall') ?? true);
+  }
+
+  Widget _recall(
+    List<LedgerAccount> accounts,
+    List<LedgerCategory> categories,
+  ) {
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: _noteController,
+      builder: (context, value, child) {
+        final query = value.text.trim().toLowerCase();
+        if (query.isEmpty || !value.composing.isCollapsed)
+          return const SizedBox.shrink();
+        final match = widget.controller.visibleEntries
+            .where(
+              (e) => e.type == _type && e.note.trim().toLowerCase() == query,
+            )
+            .firstOrNull;
+        if (match == null) return const SizedBox.shrink();
+        final previous = _findAccount(accounts, match.accountId);
+        final amount = match.amount.toStringAsFixed(2);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('上次同备注 · 点选填入'),
+              Wrap(
+                spacing: 6,
+                children: [
+                  if (categories.any((c) => c.name == match.category))
+                    ActionChip(
+                      label: Text('分类 · ${match.category}'),
+                      onPressed: () =>
+                          setState(() => _category = match.category),
+                    ),
+                  if (_fundings.length <= 1)
+                    ActionChip(
+                      label: Text('金额 · ¥$amount'),
+                      onPressed: () =>
+                          setState(() => _amountController.text = amount),
+                    ),
+                  if (previous != null &&
+                      match.fundings.length <= 1 &&
+                      _fundings.isEmpty)
+                    ActionChip(
+                      label: Text('账户 · ${previous.name}'),
+                      onPressed: () => setState(() => _accountId = previous.id),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (widget.initial == null && widget.draft == null) _loadRecall();
     final List<LedgerAccount> activeAccounts = widget.controller.accounts
         .where((LedgerAccount account) => !account.archived)
         .toList();
@@ -472,6 +535,7 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
           ),
           body: SafeArea(
             child: SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               padding: EdgeInsets.only(
                 left: 14,
                 right: 14,
@@ -638,6 +702,8 @@ class _EntrySheetState extends State<EntrySheet> with WidgetsBindingObserver {
                             ),
                           ),
                         ),
+                        if (_smartRecall && _type != EntryType.transfer)
+                          _recall(accounts, categories),
                       ],
                     ),
                   ),

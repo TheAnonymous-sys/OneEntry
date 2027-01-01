@@ -1570,6 +1570,103 @@ class LedgerRepository {
     });
   }
 
+  static const _trashChildren = [
+    'transaction_members',
+    'transaction_fundings',
+    'transaction_recorders',
+    'transaction_wallet_sources',
+    'transaction_visible_members',
+    'member_debts',
+  ];
+
+  Future<void> _ensureTrash(DatabaseExecutor db) => db.execute('''
+    CREATE TABLE IF NOT EXISTS entry_trash (
+      id INTEGER PRIMARY KEY, label TEXT NOT NULL, type TEXT NOT NULL,
+      amount_minor INTEGER NOT NULL, local_date TEXT NOT NULL,
+      deleted_at INTEGER NOT NULL, payload TEXT NOT NULL
+    )
+  ''');
+
+  Future<List<Map<String, Object?>>> trashEntries() async {
+    final db = await _appDatabase.database;
+    await _ensureTrash(db);
+    return db.query(
+      'entry_trash',
+      columns: [
+        'id',
+        'label',
+        'type',
+        'amount_minor',
+        'local_date',
+        'deleted_at',
+      ],
+      orderBy: 'deleted_at DESC, id DESC',
+    );
+  }
+
+  Future<void> resolveTrash(
+    int id,
+    int deletedAt, {
+    required bool restore,
+  }) async {
+    final db = await _appDatabase.database;
+    await db.transaction((txn) async {
+      const filter = 'id = ? AND deleted_at = ?';
+      final args = [id, deletedAt];
+      final rows = await txn.query(
+        'entry_trash',
+        where: filter,
+        whereArgs: args,
+      );
+      if (rows.isEmpty) return;
+      if (restore) {
+        final data =
+            jsonDecode(rows.single['payload'] as String)
+                as Map<String, dynamic>;
+        for (final table in ['transactions', ..._trashChildren]) {
+          for (final row in data[table] as List) {
+            await txn.insert(table, Map<String, Object?>.from(row as Map));
+          }
+        }
+        final entry = (await _entryById(txn, id))!;
+        final fundings = await _resolveFundings(txn, entry);
+        if (entry.toAccountId != null) {
+          await _validateFundingAccount(
+            txn,
+            EntryType.income,
+            entry.toAccountId!,
+          );
+        }
+        await _applyBalance(txn, entry, 1, fundings: fundings);
+        await _applyWalletBalances(
+          txn,
+          entry.type,
+          entry.walletSources.isNotEmpty
+              ? entry.walletSources
+              : _resolvedWalletSources(entry, _resolvedMemberShares(entry)),
+          1,
+        );
+        final uuid = data['transactions'][0]['uuid'] as String;
+        await txn.update(
+          'entry_history',
+          {'transaction_id': id},
+          where: 'transaction_uuid = ?',
+          whereArgs: [uuid],
+        );
+        await _insertHistory(
+          txn,
+          transactionId: id,
+          transactionUuid: uuid,
+          action: 'restored',
+          actorMemberId: null,
+          summary: '从回收站恢复',
+          occurredAt: DateTime.now().millisecondsSinceEpoch,
+        );
+      }
+      await txn.delete('entry_trash', where: filter, whereArgs: args);
+    });
+  }
+
   Future<void> deleteEntry(LedgerEntry entry) async {
     final Database db = await _appDatabase.database;
     await db.transaction((Transaction txn) async {
@@ -1584,7 +1681,6 @@ class LedgerRepository {
   }) async {
     final List<Map<String, Object?>> rows = await txn.query(
       'transactions',
-      columns: <String>['uuid'],
       where: 'id = ?',
       whereArgs: <Object?>[entry.id],
       limit: 1,
@@ -1597,6 +1693,24 @@ class LedgerRepository {
     final List<WalletSource> walletSources = current.walletSources.isNotEmpty
         ? current.walletSources
         : _resolvedWalletSources(current, _resolvedMemberShares(current));
+    await _ensureTrash(txn);
+    final snapshot = <String, Object?>{'transactions': rows};
+    for (final table in _trashChildren) {
+      snapshot[table] = await txn.query(
+        table,
+        where: 'transaction_id = ?',
+        whereArgs: [entry.id],
+      );
+    }
+    await txn.insert('entry_trash', {
+      'id': entry.id,
+      'label': current.note.trim().isEmpty ? current.category : current.note,
+      'type': rows.first['type'],
+      'amount_minor': rows.first['amount_minor'],
+      'local_date': rows.first['local_date'],
+      'deleted_at': DateTime.now().millisecondsSinceEpoch,
+      'payload': jsonEncode(snapshot),
+    });
     await _applyBalance(txn, current, -1);
     await _applyWalletBalances(txn, current.type, walletSources, -1);
     await _insertHistory(
@@ -2609,6 +2723,7 @@ class LedgerRepository {
     final Database db = await _appDatabase.database;
     final int now = DateTime.now().millisecondsSinceEpoch;
     await db.transaction((Transaction txn) async {
+      await txn.execute('DROP TABLE IF EXISTS entry_trash');
       for (final String table in <String>[
         'transaction_recorders',
         'data_repair_records',
@@ -2833,6 +2948,7 @@ class LedgerRepository {
       throw StateError('空账本将覆盖当前数据，需要再次确认');
     }
     await db.transaction((Transaction txn) async {
+      await txn.execute('DROP TABLE IF EXISTS entry_trash');
       for (final String table in <String>[
         'transaction_recorders',
         'data_repair_records',

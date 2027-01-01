@@ -204,7 +204,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('${now.month}月预算 ¥5000.00'), findsOneWidget);
+    expect(find.text('${now.month}月预算\n¥5000.00'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

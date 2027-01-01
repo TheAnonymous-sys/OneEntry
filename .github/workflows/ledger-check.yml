@@ -1,0 +1,34 @@
+name: Ledger checks
+on:
+  push:
+    branches: [codex/entry-trash, codex/entry-trash-integration]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Flutter 3.41.4 from the official repository
+        shell: bash
+        run: |
+          git clone --depth 1 --branch 3.41.4 https://github.com/flutter/flutter.git "$HOME/flutter"
+          echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Flutter
+        shell: bash
+        run: flutter --version
+
+      - name: Resolve dependencies
+        shell: bash
+        run: flutter pub get
+      - name: Format changed Dart files
+        run: |
+          dart format lib test/entry_trash_test.dart
+          git diff --exit-code -- lib test/entry_trash_test.dart
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test --no-pub --reporter expanded
+        if: always()

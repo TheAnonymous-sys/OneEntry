@@ -284,7 +284,7 @@ class _MembersPageState extends State<MembersPage> {
                   subtitle: Text(
                     member.archived
                         ? '已归档（$count 笔）'
-                        : '资金 ¥${funds.toStringAsFixed(2)} · 参与 $count 笔账目',
+                        : '荷包 ¥${funds.toStringAsFixed(2)} · $count 笔',
                   ),
                   trailing: Icon(
                     Icons.chevron_right,
@@ -1085,6 +1085,7 @@ class _MemberDetailPage extends StatelessWidget {
           .where((entry) => entry.type == EntryType.expense)
           .fold(0, (sum, entry) => sum + _memberAmount(entry));
       final double wallet = controller.memberWallets[memberId] ?? 0;
+      int? selectedYear;
       final Map<String, List<LedgerEntry>> months =
           <String, List<LedgerEntry>>{};
       for (final LedgerEntry entry in entries) {
@@ -1188,14 +1189,6 @@ class _MemberDetailPage extends StatelessWidget {
                       ),
                     ],
                     const SizedBox(height: 14),
-                    Text(
-                      '合计 ¥${expense.toStringAsFixed(2)}',
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
                     const Divider(height: 1),
                     const SizedBox(height: 12),
                     Row(
@@ -1233,105 +1226,159 @@ class _MemberDetailPage extends StatelessWidget {
             if (entries.isEmpty)
               const Center(child: Text('还没有相关账目'))
             else
-              ...months.entries.map((month) {
-                final double monthIncome = month.value
-                    .where((entry) => entry.type == EntryType.income)
-                    .fold(0, (sum, entry) => sum + _memberAmount(entry));
-                final double monthExpense = month.value
-                    .where((entry) => entry.type == EntryType.expense)
-                    .fold(0, (sum, entry) => sum + _memberAmount(entry));
-                return Card(
-                  clipBehavior: Clip.antiAlias,
-                  child: ExpansionTile(
-                    initiallyExpanded: month.key == months.keys.first,
-                    title: Row(
-                      children: <Widget>[
-                        Expanded(
-                          child: Text(
-                            month.key,
-                            style: const TextStyle(fontWeight: FontWeight.w700),
+              StatefulBuilder(
+                builder: (context, refresh) {
+                  final years = months.values
+                      .map((items) => items.first.occurredAt.year)
+                      .toSet();
+                  final filtered = months.entries.where(
+                    (month) =>
+                        selectedYear == null ||
+                        month.value.first.occurredAt.year == selectedYear,
+                  );
+                  return Column(
+                    children: [
+                      if (years.length > 1)
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (final year in <int?>[null, ...years])
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: ChoiceChip(
+                                    label: Text(
+                                      year == null ? '全部年份' : '$year年',
+                                    ),
+                                    selected: year == selectedYear,
+                                    onSelected: (_) =>
+                                        refresh(() => selectedYear = year),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
-                        Flexible(
-                          flex: 2,
-                          child: Text(
-                            '收 ${monthIncome.toStringAsFixed(2)}  支 ${monthExpense.toStringAsFixed(2)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.right,
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: Color(0xFF8A9099),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    subtitle: Text('${month.value.length} 笔'),
-                    children: month.value
-                        .map(
-                          (entry) => ListTile(
-                            onTap: () => showEntryDetailSheet(
-                              context: context,
-                              controller: controller,
-                              entry: entry,
-                              onEdit: () => _openEntry(context, entry),
-                            ),
-                            onLongPress: entry.type == EntryType.adjustment
-                                ? null
-                                : () => _openEntry(context, entry),
-                            leading: Container(
-                              width: 38,
-                              height: 38,
-                              decoration: BoxDecoration(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.surfaceContainerHighest,
-                                borderRadius: BorderRadius.circular(11),
-                              ),
-                              child: Icon(
-                                _memberDetailCategoryIcon(entry.category),
-                                size: 20,
-                              ),
-                            ),
-                            title: Text(entry.category),
-                            subtitle: entry.note.isEmpty
-                                ? null
-                                : Text(entry.note),
-                            trailing: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: <Widget>[
+                      ...filtered.map((month) {
+                        final double monthIncome = month.value
+                            .where((entry) => entry.type == EntryType.income)
+                            .fold(
+                              0,
+                              (sum, entry) => sum + _memberAmount(entry),
+                            );
+                        final double monthExpense = month.value
+                            .where((entry) => entry.type == EntryType.expense)
+                            .fold(
+                              0,
+                              (sum, entry) => sum + _memberAmount(entry),
+                            );
+                        return Card(
+                          clipBehavior: Clip.antiAlias,
+                          child: ExpansionTile(
+                            key: PageStorageKey<String>(month.key),
+                            initiallyExpanded: month.key == filtered.first.key,
+                            title: Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              spacing: 8,
+                              children: [
                                 Text(
-                                  '${entry.type == EntryType.expense
-                                      ? '-'
-                                      : entry.type == EntryType.income
-                                      ? '+'
-                                      : ''}¥${entry.amount.toStringAsFixed(2)}',
-                                  style: TextStyle(
-                                    color: entry.type == EntryType.expense
-                                        ? AppTheme.ledgerOf(context).expense
-                                        : entry.type == EntryType.income
-                                        ? AppTheme.ledgerOf(context).income
-                                        : AppTheme.ledgerOf(context).transfer,
-                                    fontWeight: FontWeight.w600,
+                                  month.key,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                                 Text(
-                                  '${entry.occurredAt.month}月${entry.occurredAt.day}日',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF8A9099),
-                                  ),
+                                  '${month.value.length} 笔',
+                                  style: Theme.of(context).textTheme.bodyMedium,
                                 ),
                               ],
                             ),
+                            subtitle: Wrap(
+                              spacing: 14,
+                              children: [
+                                Text('收 ¥${monthIncome.toStringAsFixed(2)}'),
+                                Text('支 ¥${monthExpense.toStringAsFixed(2)}'),
+                              ],
+                            ),
+                            children: month.value
+                                .map(
+                                  (entry) => ListTile(
+                                    onTap: () => showEntryDetailSheet(
+                                      context: context,
+                                      controller: controller,
+                                      entry: entry,
+                                      onEdit: () => _openEntry(context, entry),
+                                    ),
+                                    onLongPress:
+                                        entry.type == EntryType.adjustment
+                                        ? null
+                                        : () => _openEntry(context, entry),
+                                    leading: Container(
+                                      width: 38,
+                                      height: 38,
+                                      decoration: BoxDecoration(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.surfaceContainerHighest,
+                                        borderRadius: BorderRadius.circular(11),
+                                      ),
+                                      child: Icon(
+                                        _memberDetailCategoryIcon(
+                                          entry.category,
+                                        ),
+                                        size: 20,
+                                      ),
+                                    ),
+                                    title: Text(entry.category),
+                                    subtitle: entry.note.isEmpty
+                                        ? null
+                                        : Text(entry.note),
+                                    trailing: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: <Widget>[
+                                        Text(
+                                          '${entry.type == EntryType.expense
+                                              ? '-'
+                                              : entry.type == EntryType.income
+                                              ? '+'
+                                              : ''}¥${entry.amount.toStringAsFixed(2)}',
+                                          style: TextStyle(
+                                            color:
+                                                entry.type == EntryType.expense
+                                                ? AppTheme.ledgerOf(
+                                                    context,
+                                                  ).expense
+                                                : entry.type == EntryType.income
+                                                ? AppTheme.ledgerOf(
+                                                    context,
+                                                  ).income
+                                                : AppTheme.ledgerOf(
+                                                    context,
+                                                  ).transfer,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Text(
+                                          '${entry.occurredAt.month}月${entry.occurredAt.day}日',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Color(0xFF8A9099),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                                .toList(),
                           ),
-                        )
-                        .toList(),
-                  ),
-                );
-              }),
+                        );
+                      }),
+                    ],
+                  );
+                },
+              ),
           ],
         ),
       );
