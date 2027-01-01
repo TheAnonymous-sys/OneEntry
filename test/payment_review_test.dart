@@ -8,7 +8,6 @@ import 'package:yibi/models/ledger_models.dart';
 import 'package:yibi/services/tonglv_importer.dart';
 import 'package:yibi/features/settings/payment_review.dart';
 
- No newline at end of file
 void main() {
   final date = DateTime(2026, 12, 31, 23, 59);
   TonglvEntry row(String key, double amount) => TonglvEntry(
@@ -179,3 +178,4 @@ void main() {
       cash + 400,
     );
   });
+}
