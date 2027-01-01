@@ -192,7 +192,12 @@ class _SettingsPageState extends State<SettingsPage>
   AppVersionInfo? _appVersion;
   bool _checkingUpdate = false;
   String _updateStatus = '手动检查 GitHub Releases；不会后台联网';
-  String _databasePath = '正在读取…';
+  bool _smartRecall=true;
+Future<void> _loadRecall() async {
+final prefs=await SharedPreferences.getInstance();
+if(mounted)setState(()=>_smartRecall=prefs.getBool('smart_recall')??true);
+}
+String _databasePath = '正在读取…';
 
   @override
   void initState() {
@@ -205,6 +210,7 @@ class _SettingsPageState extends State<SettingsPage>
     _refreshLauncherIconMode();
     _loadAppVersion();
     _loadDatabasePath();
+_loadRecall();
   }
 
   @override
@@ -235,6 +241,12 @@ class _SettingsPageState extends State<SettingsPage>
                 _Section(
                   title: '记账方式',
                   children: <Widget>[
+SwitchListTile(title:const Text('智能记忆'),subtitle:const Text('新账备注相同时，推荐上次的分类、金额和账户。仅使用本机可见账目。'),
+value:_smartRecall,onChanged:(enabled)async{
+final prefs=await SharedPreferences.getInstance();
+await prefs.setBool('smart_recall',enabled);
+if(mounted)setState(()=>_smartRecall=enabled);
+}),
                     ListTile(
                       title: const Text('多人金额分配'),
                       subtitle: const Text('新账默认使用，编辑时沿用原分配方式'),
