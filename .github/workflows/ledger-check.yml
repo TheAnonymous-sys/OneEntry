@@ -28,7 +28,7 @@ jobs:
       - name: Format changed Dart files
         run: |
           dart format lib test/entry_trash_test.dart
-          git diff -U0 -- lib test/entry_trash_test.dart
+          git diff --exit-code -- lib test/entry_trash_test.dart
       - run: flutter analyze --no-fatal-infos
       - run: flutter test --no-pub --reporter expanded
         if: always()

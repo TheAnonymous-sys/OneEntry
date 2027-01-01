@@ -10,47 +10,117 @@ import 'package:yibi/data/ledger_repository.dart';
 import 'package:yibi/models/ledger_models.dart';
 
 void main() {
-test('升级 v13 保留流水与余额并允许补录',()async{
-sqfliteFfiInit();databaseFactory=databaseFactoryFfi;
-final dir=await Directory.systemTemp.createTemp('oneentry-recovery');
-addTearDown(()=>dir.delete(recursive:true));
-final path='${dir.path}/upgrade.db';
-final old=AppDatabase(path:path,version:13);
-final oldDb=await old.database;
-final before=await oldDb.rawQuery('SELECT id,uuid,amount_minor FROM transactions ORDER BY id');
-final money=await oldDb.rawQuery('SELECT id,balance_minor FROM accounts ORDER BY id');
-await old.close();
-final app=AppDatabase(path:path);
-addTearDown(app.close);
-final db=await app.database;
-expect(await db.getVersion(),AppDatabase.schemaVersion);
-expect(await db.rawQuery('SELECT id,uuid,amount_minor FROM transactions ORDER BY id'),before);
-expect(await db.rawQuery('SELECT id,balance_minor FROM accounts ORDER BY id'),money);
-expect(await db.rawQuery('SELECT id FROM transactions WHERE recovery_for IS NOT NULL'),isEmpty);
-final repo=LedgerRepository(app);
-final origin=(await repo.load()).entries.firstWhere((e)=>e.type==EntryType.expense);
-await repo.addEntry(LedgerEntry(id:0,type:EntryType.income,amount:0.01,category:'退款',occurredAt:DateTime.now(),note:'',accountId:1,recoveryFor:origin.entryUuid,recoveryKind:'退款'));
-expect((await repo.load()).entries.firstWhere((e)=>e.id==origin.id).recoveredMinor,1);
-});
-test('微信工作簿中 Excel 日期保持本地时刻，长交易号不转浮点且重复导入跳过',()async{
-final zip=Archive();
-void add(String path,String content){final bytes=utf8.encode(content);zip.addFile(ArchiveFile(path,bytes.length,bytes));}
-add('[Content_Types].xml','<Types/>');
-add('xl/workbook.xml','<workbook/>');
-const order='00123456789012345678901234567890123456789';
-final strings=['交易时间','交易类型','收/支','金额(元)','支付方式','当前状态','交易单号','商户消费','支出','零钱','支付成功',order];
-add('xl/sharedStrings.xml','<sst>${strings.map((s)=>'<si><t>$s</t></si>').join()}</sst>');
-add('xl/worksheets/sheet1.xml','<worksheet><sheetData><row r="18">${List.generate(7,(i)=>'<c t="s"><v>$i</v></c>').join()}</row><row r="19"><c><v>44197.5</v></c><c t="s"><v>7</v></c><c t="s"><v>8</v></c><c><v>9</v></c><c t="s"><v>9</v></c><c t="s"><v>10</v></c><c t="s"><v>11</v></c></row></sheetData></worksheet>');
-final bill=GenericTableImporter.parse(Uint8List.fromList(ZipEncoder().encode(zip)),'wx.xlsx');
-expect(bill.entries.single.sourceId,'wx-$order');
-expect(bill.entries.single.occurredAt,DateTime(2021,1,1,12));
-sqfliteFfiInit();databaseFactory=databaseFactoryFfi;
-final app=AppDatabase(path:inMemoryDatabasePath);
-addTearDown(app.close);
-final repo=LedgerRepository(app);
-expect((await repo.importTonglv(bill,sourceApp:'generic_table')).imported,1);
-expect((await repo.importTonglv(bill,sourceApp:'generic_table')).skipped,1);
-});
+  test('升级 v13 保留流水与余额并允许补录', () async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final dir = await Directory.systemTemp.createTemp('oneentry-recovery');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}/upgrade.db';
+    final old = AppDatabase(path: path, version: 13);
+    final oldDb = await old.database;
+    final before = await oldDb.rawQuery(
+      'SELECT id,uuid,amount_minor FROM transactions ORDER BY id',
+    );
+    final money = await oldDb.rawQuery(
+      'SELECT id,balance_minor FROM accounts ORDER BY id',
+    );
+    await old.close();
+    final app = AppDatabase(path: path);
+    addTearDown(app.close);
+    final db = await app.database;
+    expect(await db.getVersion(), AppDatabase.schemaVersion);
+    expect(
+      await db.rawQuery(
+        'SELECT id,uuid,amount_minor FROM transactions ORDER BY id',
+      ),
+      before,
+    );
+    expect(
+      await db.rawQuery('SELECT id,balance_minor FROM accounts ORDER BY id'),
+      money,
+    );
+    expect(
+      await db.rawQuery(
+        'SELECT id FROM transactions WHERE recovery_for IS NOT NULL',
+      ),
+      isEmpty,
+    );
+    final repo = LedgerRepository(app);
+    final origin = (await repo.load()).entries.firstWhere(
+      (e) => e.type == EntryType.expense,
+    );
+    await repo.addEntry(
+      LedgerEntry(
+        id: 0,
+        type: EntryType.income,
+        amount: 0.01,
+        category: '退款',
+        occurredAt: DateTime.now(),
+        note: '',
+        accountId: 1,
+        recoveryFor: origin.entryUuid,
+        recoveryKind: '退款',
+      ),
+    );
+    expect(
+      (await repo.load()).entries
+          .firstWhere((e) => e.id == origin.id)
+          .recoveredMinor,
+      1,
+    );
+  });
+  test('微信工作簿中 Excel 日期保持本地时刻，长交易号不转浮点且重复导入跳过', () async {
+    final zip = Archive();
+    void add(String path, String content) {
+      final bytes = utf8.encode(content);
+      zip.addFile(ArchiveFile(path, bytes.length, bytes));
+    }
+
+    add('[Content_Types].xml', '<Types/>');
+    add('xl/workbook.xml', '<workbook/>');
+    const order = '00123456789012345678901234567890123456789';
+    final strings = [
+      '交易时间',
+      '交易类型',
+      '收/支',
+      '金额(元)',
+      '支付方式',
+      '当前状态',
+      '交易单号',
+      '商户消费',
+      '支出',
+      '零钱',
+      '支付成功',
+      order,
+    ];
+    add(
+      'xl/sharedStrings.xml',
+      '<sst>${strings.map((s) => '<si><t>$s</t></si>').join()}</sst>',
+    );
+    add(
+      'xl/worksheets/sheet1.xml',
+      '<worksheet><sheetData><row r="18">${List.generate(7, (i) => '<c t="s"><v>$i</v></c>').join()}</row><row r="19"><c><v>44197.5</v></c><c t="s"><v>7</v></c><c t="s"><v>8</v></c><c><v>9</v></c><c t="s"><v>9</v></c><c t="s"><v>10</v></c><c t="s"><v>11</v></c></row></sheetData></worksheet>',
+    );
+    final bill = GenericTableImporter.parse(
+      Uint8List.fromList(ZipEncoder().encode(zip)),
+      'wx.xlsx',
+    );
+    expect(bill.entries.single.sourceId, 'wx-$order');
+    expect(bill.entries.single.occurredAt, DateTime(2021, 1, 1, 12));
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    final app = AppDatabase(path: inMemoryDatabasePath);
+    addTearDown(app.close);
+    final repo = LedgerRepository(app);
+    expect(
+      (await repo.importTonglv(bill, sourceApp: 'generic_table')).imported,
+      1,
+    );
+    expect(
+      (await repo.importTonglv(bill, sourceApp: 'generic_table')).skipped,
+      1,
+    );
+  });
 
   test('跨月部分退款、已有报销关联、超额回滚与备份', () async {
     sqfliteFfiInit();
