@@ -375,6 +375,16 @@ class _SettingsPageState extends State<SettingsPage>
                   title: '备份与恢复',
                   children: <Widget>[
                     ListTile(
+                      title: const Text('账目回收站'),
+                      subtitle: const Text('找回误删的账目或彻底删除'),
+                      trailing: const Icon(Icons.delete_outline),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => _TrashPage(widget.controller),
+                        ),
+                      ),
+                    ),
+                    ListTile(
                       title: const Text('数据快照'),
                       subtitle: Text(_snapshotSummary()),
                       trailing: const Icon(Icons.history_outlined),
@@ -1823,5 +1833,102 @@ class _Section extends StatelessWidget {
         ),
       ],
     ),
+  );
+}
+
+class _TrashPage extends StatefulWidget {
+  const _TrashPage(this.controller);
+  final LedgerController controller;
+
+  @override
+  State<_TrashPage> createState() => _TrashPageState();
+}
+
+class _TrashPageState extends State<_TrashPage> {
+  late var entries = widget.controller.trashEntries();
+  bool busy = false;
+
+  Future<void> act(Map<String, Object?> row, bool restore) async {
+    if (busy) return;
+    final action = restore ? '恢复' : '彻底删除';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${action}这笔账目？'),
+        content: Text(restore
+            ? '将按原记账日期重新计入余额和统计。'
+            : '无法从回收站找回。已有操作历史和旧备份仍会保留。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
+        ],
+      ),
+    );
+    if (!mounted || ok != true) return;
+    setState(() => busy = true);
+    try {
+      await widget.controller.resolveTrash(
+        row['id'] as int, row['deleted_at'] as int, restore: restore,
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(error is StateError ? error.message : '操作失败，请检查原账户、成员和分类是否仍可用'),
+        ));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          entries = widget.controller.trashEntries();
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('账目回收站')),
+    body: Column(children: [
+      const Padding(
+        padding: EdgeInsets.all(16),
+        child: Text('这里的账目不计入余额和统计，不自动过期。仅在本机保留，清空账本或覆盖恢复时会清除。'),
+      ),
+      Expanded(child: FutureBuilder<List<Map<String, Object?>>>(
+        future: entries,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) return const Center(child: Text('无法读取回收站'));
+          if (!snapshot.hasData) return const Center(child: CircularProgressIndicator());
+          final rows = snapshot.requireData;
+          if (rows.isEmpty) return const Center(child: Text('回收站是空的'));
+          return ListView.builder(
+            itemCount: rows.length,
+            itemBuilder: (context, index) {
+              final row = rows[index];
+              final amount = ((row['amount_minor'] as int) / 100).toStringAsFixed(2);
+              final date = DateTime.fromMillisecondsSinceEpoch(row['deleted_at'] as int);
+              final type = switch (row['type']) {
+                'income' => '收入',
+                'transfer' => '转账',
+                _ => '支出',
+              };
+              return ListTile(
+                title: Text('$type ¥$amount  ${row['label']}'),
+                subtitle: Text("记账 ${row['local_date']}\n删除 ${date.toString().substring(0, 16)}"),
+                isThreeLine: true,
+                trailing: PopupMenuButton<bool>(
+                  enabled: !busy,
+                  onSelected: (restore) => act(row, restore),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(value: true, child: Text('恢复')),
+                    PopupMenuItem(value: false, child: Text('彻底删除')),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      )),
+    ]),
   );
 }
