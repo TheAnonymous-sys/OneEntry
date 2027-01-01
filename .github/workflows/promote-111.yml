@@ -3,17 +3,71 @@ on:
   push:
     branches: [codex/promote-111]
 permissions:
-  contents: read
+  contents: write
 jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - name: Inspect
+      - name: Promote verified Build 111
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY/releases"
-          gh api "$api?per_page=100" --jq '[.[]|select(.draft==false and (.prerelease==false or .tag_name=="preview-build-111"))|{tag_name,id,name,prerelease,published_at}][:6]'
-          gh api "$api/latest" --jq '.body' | head -c 2500
-          gh api "$api/tags/preview-build-111" --jq '[.assets[]|{id,name,size}]'
+          test "$(gh api "$api/latest" --jq .id)" = 495457438
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/preview-build-111" --jq .sha)" = "cfc9098bd6586116b0d16f04b3efcf1d36e7dd7c"
+          gh api "$api/tags/preview-build-111" > before.json
+          jq -e '.id==506682026 and .prerelease and (.draft|not) and ([.assets[].id]|sort)==[984789561,984789562,984789566] and all(.assets[];.state=="uploaded")' before.json
+          cat > notes.md <<'EOF'
+          Version: 0.4.3
+          Build: 111
+          
+          # 一笔 OneEntry 0.4.3 正式版
+          
+          这次更新让补旧账、处理退款和找回误删账目更方便。已安装 0.4.3 Build 111 预览版的用户无需重新安装。
+          
+          **升级前请导出完整 ZIP 备份并另存。** 本版会升级本机数据库，请直接覆盖安装，保留原应用和数据。更新后打开一次一笔，核对提醒设置。
+          
+          ## 微信、支付宝账单与本地对账
+          
+          - 在「设置 → 数据导入 → 自动识别」选择微信支付 XLSX 或支付宝 CSV。确认前可查看收支金额、被排除的记录及涉及的账户，手动指定支付方式对应的实际账户。
+          - 按平台交易单号去重。金额和收支方向相同、日期相差不超过一天的已有流水会列为候选。即使商户和备注不同，也能人工核对。疑似重复默认跳过，选「同一笔」可保留手记、成员归属和荷包分配，记住对应单号。
+          - 默认「补充历史」按新增流水净额反向调整账户期初余额，保持本次导入时的账户和荷包余额。选择「正常追加」会改变当前账户余额和公共资金。以后修改或删除补录流水仍会影响余额。
+          - 对账在本机完成，无需配置 AI。请检查候选范围外的补记和跨平台重复。平台标为不计收支、退款相关或无法确认状态的记录会跳过，请另行核对。
+          
+          ## 退款与报销
+          
+          - 打开原支出详情，进入「退款与报销」。可分次登记实际到账，也可关联已记过的收入，避免重复加钱。支持解除关联。
+          - 到账按实际日期计入账户，消费和预算按原支出日期冲减，到账不重复计作收入。累计到账不能超过原支出。修改关联金额、收支类型或删除前，请先解除关联。
+          
+          ## 记账与回收站
+          
+          - 新账输入相同备注时，可点选上次的分类、金额和账户。智能记忆只使用本地可见记录，可在「设置 → 记账方式」关闭。
+          - 单笔及批量删除的账目可在「设置 → 备份与恢复 → 账目回收站」恢复或彻底删除。回收站不自动过期，仅保留在本机，清空账本或覆盖恢复会一并清除。升级前已删除的账目无法补回。
+          - 记账成功后直接返回，异常时仍会提示。滑动记账页可以收起键盘。
+          
+          ## 流水与统计
+          
+          - 首页保留窄预算条，改善大字号下金额、分类、备注和账户的排版。成员详情移除重复合计，成员和账户流水可按年份筛选。
+          - 年度趋势按月展示，当前周期截至今天，单个时间点改用收支对比条。对比区间明确显示日期，上期为零时不再显示误导性的增长率。
+          - 调整小屏图例和多选操作栏，减少文字截断和切换残影。
+          
+          ## 对账检查、提醒与更新
+          
+          - 在「设置 → 检查与诊断 → 数据检查与修复」查看余额差额与相关流水。导入账户可核实并设置可撤销的对账基准，不改变现有余额、流水或荷包。
+          - 定期分配荷包支持到期通知，仍需手动确认才会划拨。简化每日提醒权限引导，按缺少的权限跳转，授权后自动隐藏。未授权精确闹钟时提醒可能延迟。
+          - 可在「诊断日志 → 提醒记录」核对本机提醒状态。数据库保存位置支持展开和复制。
+          - 手动检查更新时按设备架构匹配正式版安装包。修正支付账单中文编码、Excel 日期和长交易单号处理。
+          
+          ## 安装包选择
+          
+          - arm64-v8a：大多数安卓手机和平板
+          - armeabi-v7a：较早的 32 位安卓设备
+          - x86_64：对应架构的模拟器及设备
+          
+          Channel: Stable
+          APK signing: release
+          EOF
+          jq -n --rawfile body notes.md '{name:"OneEntry 0.4.3 (Stable #111)",body:$body,prerelease:false,make_latest:"true"}' | gh api -X PATCH "$api/506682026" --input - --jq '[.name,.html_url,.prerelease]'
+          gh api "$api/latest" > after.json
+          jq -e --rawfile notes notes.md '.id==506682026 and (.prerelease|not) and (.body|contains("退款与报销")) and ([.assets[].id]|sort)==[984789561,984789562,984789566]' after.json
