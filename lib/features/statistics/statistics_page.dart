@@ -29,7 +29,10 @@ class _StatisticsPageState extends State<StatisticsPage> {
   Widget build(BuildContext context) => AnimatedBuilder(
     animation: widget.controller,
     builder: (BuildContext context, Widget? child) {
-      final ({DateTime start, DateTime end}) range = _range(_anchor);
+final period = _range(_anchor);
+final today=DateTime.now();
+final cutoff=DateTime(today.year,today.month,today.day+1).subtract(const Duration(milliseconds:1));
+final range=(start:period.start,end:period.end.isAfter(cutoff)&&!period.start.isAfter(cutoff)?cutoff:period.end);
       final List<LedgerEntry> entries = _entries(range);
       final ({DateTime start, DateTime end}) previous = _previousRange(range);
       final List<LedgerEntry> previousEntries = _entries(previous);
@@ -130,16 +133,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    _InteractiveLineChart(
+if(!DateUtils.isSameDay(range.start,range.end)) ...[
+_InteractiveLineChart(
                       entries: entries,
-                      range: range,
+range: range, yearly:_mode=='year',
                       showIncome: _showIncome,
                       showExpense: _showExpense,
                       onPoint: (String value) =>
                           setState(() => _pointLabel = value),
                     ),
-                    SizedBox(
-                      height: 26,
+Padding(padding:const EdgeInsets.symmetric(vertical:6),
                       child: Center(
                         child: Text(
                           _pointLabel ?? '点击折线上的圆点查看日期与金额',
@@ -150,7 +153,10 @@ class _StatisticsPageState extends State<StatisticsPage> {
                         ),
                       ),
                     ),
-                    if (_showIncome)
+],
+Text('对比 ${previous.start.year}/${previous.start.month}/${previous.start.day} 至 ${previous.end.year}/${previous.end.month}/${previous.end.day}',style:Theme.of(context).textTheme.bodySmall),
+const SizedBox(height:6),
+if (_showIncome)
                       _ComparisonRow(
                         label: '收入',
                         amount: income,
@@ -378,11 +384,19 @@ class _StatisticsPageState extends State<StatisticsPage> {
   ({DateTime start, DateTime end}) _previousRange(
     ({DateTime start, DateTime end}) current,
   ) {
-    final Duration duration = current.end.difference(current.start);
-    final DateTime end = current.start.subtract(
-      const Duration(milliseconds: 1),
-    );
-    return (start: end.subtract(duration), end: end);
+final start=current.start;
+final prev=_range(switch(_mode){
+'year'=>DateTime(start.year-1),
+'month'=>DateTime(start.year,start.month-1),
+'week'=>DateTime(start.year,start.month,start.day-7),
+_=>DateTime(start.year,start.month,start.day-1),
+});
+if(current.end==_range(start).end)return prev;
+final last=current.end;
+final targetMonth=_mode=='year'?last.month:prev.start.month;
+final day=_mode=='week'?prev.start.day+last.weekday-1:math.min(last.day,DateTime(prev.start.year,targetMonth+1,0).day);
+final end=DateTime(prev.start.year,targetMonth,day+1).subtract(const Duration(milliseconds:1));
+return (start:prev.start,end:end.isAfter(prev.end)?prev.end:end);
   }
 
   String _periodLabel(({DateTime start, DateTime end}) range) {
@@ -681,9 +695,9 @@ class _ComparisonRow extends StatelessWidget {
         color: Theme.of(context).colorScheme.surfaceContainerHighest,
         borderRadius: BorderRadius.circular(9),
       ),
-      child: Row(
-        children: <Widget>[
-          SizedBox(width: 36, child: Text(label)),
+child: Wrap(alignment:WrapAlignment.spaceBetween,crossAxisAlignment:WrapCrossAlignment.center,spacing:6,
+children: <Widget>[
+Text(label),
           Icon(
             percent > 0
                 ? Icons.arrow_upward
@@ -692,14 +706,11 @@ class _ComparisonRow extends StatelessWidget {
                 : Icons.remove,
             size: 17,
           ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
+Text(
               '¥${amount.toStringAsFixed(2)}',
               style: const TextStyle(fontWeight: FontWeight.w700),
             ),
-          ),
-          Text('${percent >= 0 ? '+' : ''}${percent.toStringAsFixed(1)}%'),
+Text(previous==0 ? (amount==0?'持平':'上期为零') : '${percent >= 0 ? '+' : ''}${percent.toStringAsFixed(1)}%'),
         ],
       ),
     );
@@ -849,7 +860,8 @@ class _LegendLinePainter extends CustomPainter {
 }
 
 class _InteractiveLineChart extends StatelessWidget {
-  const _InteractiveLineChart({
+  final bool yearly;
+const _InteractiveLineChart({required this.yearly,
     required this.entries,
     required this.range,
     required this.showIncome,
@@ -865,12 +877,12 @@ class _InteractiveLineChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final int days = math.max(1, range.end.difference(range.start).inDays + 1);
-    final int buckets = math.min(days, 31);
+final int buckets = yearly?range.end.month:days;
     final List<double> income = List<double>.filled(buckets, 0);
     final List<double> expense = List<double>.filled(buckets, 0);
     for (final LedgerEntry entry in entries) {
       final int day = entry.occurredAt.difference(range.start).inDays;
-      final int index = math.min(buckets - 1, day * buckets ~/ days);
+final index=yearly?entry.occurredAt.month-1:day.clamp(0,buckets-1);
       if (entry.type == EntryType.income) income[index] += entry.amount;
       if (entry.type == EntryType.expense) expense[index] += entry.amount;
     }
@@ -879,7 +891,7 @@ class _InteractiveLineChart extends StatelessWidget {
         milliseconds: range.end.difference(range.start).inMilliseconds ~/ 2,
       ),
     );
-    String label(DateTime value) => '${value.month}/${value.day}';
+String label(DateTime value) => yearly?'${value.month}月':'${value.month}/${value.day}';
     return Container(
       height: 190,
       decoration: BoxDecoration(
@@ -897,11 +909,9 @@ class _InteractiveLineChart extends StatelessWidget {
                 final int index = ((details.localPosition.dx - 42) / step)
                     .round()
                     .clamp(0, buckets - 1);
-                final DateTime date = range.start.add(
-                  Duration(days: index * days ~/ buckets),
-                );
-                onPoint(
-                  '${date.month}月${date.day}日（收入 ¥${income[index].toStringAsFixed(2)}，支出 ¥${expense[index].toStringAsFixed(2)}）',
+final date=yearly?DateTime(range.start.year,index+1):DateTime(range.start.year,range.start.month,range.start.day+index);
+onPoint(
+'${label(date)}（收入 ¥${income[index].toStringAsFixed(2)}，支出 ¥${expense[index].toStringAsFixed(2)}）',
                 );
               },
               child: CustomPaint(
@@ -915,11 +925,7 @@ class _InteractiveLineChart extends StatelessWidget {
                   expenseColor: AppTheme.ledgerOf(context).expense,
                   gridColor: Theme.of(context).colorScheme.outlineVariant,
                   labelColor: Theme.of(context).colorScheme.onSurfaceVariant,
-                  xLabels: <String>[
-                    label(range.start),
-                    label(middle),
-                    label(range.end),
-                  ],
+xLabels: [label(range.start),if(buckets>2)label(middle),if(buckets>1)label(range.end)],
                 ),
               ),
             ),
@@ -993,7 +999,7 @@ class _LinePainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final double x = plot.left + plot.width * index / (xLabels.length - 1);
+final double x=xLabels.length==1?plot.center.dx:plot.left + plot.width * index / (xLabels.length - 1);
       painter.paint(
         canvas,
         Offset(

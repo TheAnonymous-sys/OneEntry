@@ -390,15 +390,14 @@ class _SettingsPageState extends State<SettingsPage>
                       trailing: const Icon(Icons.history_outlined),
                       onTap: _showSnapshots,
                     ),
-                    ListTile(
-                      title: const Text('数据保存位置'),
-                      subtitle: Text(
-                        _databasePath,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(fontFamily: 'monospace'),
-                      ),
-                    ),
+ExpansionTile(
+ title:const Text('数据保存位置'),
+ children:[ListTile(title:SelectableText(_databasePath,style:const TextStyle(fontFamily:'monospace')),
+ trailing:IconButton(tooltip:'复制路径',icon:const Icon(Icons.copy_outlined),onPressed:()async{
+ await Clipboard.setData(ClipboardData(text:_databasePath));
+ if(mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('路径已复制')));
+ }))],
+),
                     ListTile(
                       title: const Text('数据导出'),
                       subtitle: Text(_backupSummary()),
