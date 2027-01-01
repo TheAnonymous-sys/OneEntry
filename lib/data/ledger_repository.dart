@@ -1345,34 +1345,86 @@ SELECT t.*, c.name AS category_name, r.frequency AS recurring_frequency,
         .toList();
   }
 
-Future<void> _validateRecovery(Transaction txn,String uuid,String kind,int cents)async{
-if(!const ['退款','报销'].contains(kind)||cents<=0)throw StateError('请输入有效到账金额');
-final rows=await txn.rawQuery("""SELECT amount_minor - COALESCE((SELECT SUM(amount_minor) FROM transactions WHERE recovery_for=?),0) AS remaining FROM transactions WHERE uuid=? AND type='expense'""",[uuid,uuid]);
-if(rows.isEmpty||cents>(rows.single['remaining'] as int))throw StateError('原支出不存在或累计到账超过原金额');
-}
+  Future<void> _validateRecovery(
+    Transaction txn,
+    String uuid,
+    String kind,
+    int cents,
+  ) async {
+    if (!const ['退款', '报销'].contains(kind) || cents <= 0)
+      throw StateError('请输入有效到账金额');
+    final rows = await txn.rawQuery(
+      """SELECT amount_minor - COALESCE((SELECT SUM(amount_minor) FROM transactions WHERE recovery_for=?),0) AS remaining FROM transactions WHERE uuid=? AND type='expense'""",
+      [uuid, uuid],
+    );
+    if (rows.isEmpty || cents > (rows.single['remaining'] as int))
+      throw StateError('原支出不存在或累计到账超过原金额');
+  }
 
-Future<void> linkRecovery(String expenseUuid,int id,String kind,{required bool unlink})async{
-final db=await _appDatabase.database;
-await db.transaction((txn)async{
-final entry=await _entryById(txn,id);
-if(entry==null||entry.type!=EntryType.income || (unlink?entry.recoveryFor!=expenseUuid:entry.recoveryFor!=null)) throw StateError('所选到账流水已变化');
-if(!unlink)await _validateRecovery(txn,expenseUuid,kind,_minor(entry.amount));
-await txn.update('transactions',{'recovery_for':unlink?null:expenseUuid,'recovery_kind':unlink?null:kind,'updated_at':DateTime.now().millisecondsSinceEpoch},where:'id=?',whereArgs:[id]);
-await _insertHistory(txn,transactionId:id,transactionUuid:entry.entryUuid!,action:'updated',actorMemberId:null,summary:unlink?'解除到账关联':'关联$kind',occurredAt:DateTime.now().millisecondsSinceEpoch);
-});
-}
+  Future<void> linkRecovery(
+    String expenseUuid,
+    int id,
+    String kind, {
+    required bool unlink,
+  }) async {
+    final db = await _appDatabase.database;
+    await db.transaction((txn) async {
+      final entry = await _entryById(txn, id);
+      if (entry == null ||
+          entry.type != EntryType.income ||
+          (unlink
+              ? entry.recoveryFor != expenseUuid
+              : entry.recoveryFor != null))
+        throw StateError('所选到账流水已变化');
+      if (!unlink)
+        await _validateRecovery(txn, expenseUuid, kind, _minor(entry.amount));
+      await txn.update(
+        'transactions',
+        {
+          'recovery_for': unlink ? null : expenseUuid,
+          'recovery_kind': unlink ? null : kind,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'id=?',
+        whereArgs: [id],
+      );
+      await _insertHistory(
+        txn,
+        transactionId: id,
+        transactionUuid: entry.entryUuid!,
+        action: 'updated',
+        actorMemberId: null,
+        summary: unlink ? '解除到账关联' : '关联$kind',
+        occurredAt: DateTime.now().millisecondsSinceEpoch,
+      );
+    });
+  }
 
-Future<bool> _hasRecovery(Transaction txn,LedgerEntry entry)async=>entry.recoveryFor!=null||(await txn.query('transactions',columns:['id'],where:'recovery_for=?',whereArgs:[entry.entryUuid],limit:1)).isNotEmpty;
+  Future<bool> _hasRecovery(Transaction txn, LedgerEntry entry) async =>
+      entry.recoveryFor != null ||
+      (await txn.query(
+        'transactions',
+        columns: ['id'],
+        where: 'recovery_for=?',
+        whereArgs: [entry.entryUuid],
+        limit: 1,
+      )).isNotEmpty;
 
-Future<LedgerEntry> addEntry(LedgerEntry draft) async {
+  Future<LedgerEntry> addEntry(LedgerEntry draft) async {
     final Database db = await _appDatabase.database;
     final int now = DateTime.now().millisecondsSinceEpoch;
     return db.transaction((Transaction txn) async {
-if(draft.recoveryFor!=null){
-if(draft.type!=EntryType.income||draft.recurring)throw StateError('到账必须为一次性入账');
-await _validateRecovery(txn,draft.recoveryFor!,draft.recoveryKind??'',_minor(draft.amount));
-}
-final List<EntryFunding> fundings = await _resolveFundings(txn, draft);
+      if (draft.recoveryFor != null) {
+        if (draft.type != EntryType.income || draft.recurring)
+          throw StateError('到账必须为一次性入账');
+        await _validateRecovery(
+          txn,
+          draft.recoveryFor!,
+          draft.recoveryKind ?? '',
+          _minor(draft.amount),
+        );
+      }
+      final List<EntryFunding> fundings = await _resolveFundings(txn, draft);
       final List<MemberShare> memberShares = _resolvedMemberShares(draft);
       final walletSources = _walletSourcesForWrite(draft, memberShares);
       final int? categoryId = draft.type == EntryType.transfer
@@ -1396,31 +1448,36 @@ final List<EntryFunding> fundings = await _resolveFundings(txn, draft);
         });
       }
       final String transactionUuid = _uuid('transaction', now);
-      final int transactionId = await txn
-          .insert('transactions', <String, Object?>{
-            'uuid': transactionUuid,
-'type': draft.type.name,
-if(draft.recoveryFor!=null)...{'recovery_for':draft.recoveryFor,'recovery_kind':draft.recoveryKind},
-            'amount_minor': _minor(draft.amount),
-            'account_id': draft.accountId,
-            'to_account_id': draft.type == EntryType.transfer
-                ? draft.toAccountId
-                : null,
-            'category_id': categoryId,
-            'occurred_at': draft.occurredAt.millisecondsSinceEpoch,
-            'local_date': _dateKey(draft.occurredAt),
-            'timezone': draft.occurredAt.timeZoneName,
-            'note': draft.note,
-            if (draft.customSplit != null)
-              'custom_split': draft.customSplit! ? 1 : 0,
-            'outside_budget': draft.outsideBudget ? 1 : 0,
-            'initiated_by_member_id': draft.initiatedByMemberId,
-            'recorded_by_member_id': draft.recordedByMemberId,
-            'visibility': draft.visibility.name,
-            'recurring_rule_id': recurringRuleId,
-            'created_at': now,
-            'updated_at': now,
-          });
+      final int transactionId = await txn.insert(
+        'transactions',
+        <String, Object?>{
+          'uuid': transactionUuid,
+          'type': draft.type.name,
+          if (draft.recoveryFor != null) ...{
+            'recovery_for': draft.recoveryFor,
+            'recovery_kind': draft.recoveryKind,
+          },
+          'amount_minor': _minor(draft.amount),
+          'account_id': draft.accountId,
+          'to_account_id': draft.type == EntryType.transfer
+              ? draft.toAccountId
+              : null,
+          'category_id': categoryId,
+          'occurred_at': draft.occurredAt.millisecondsSinceEpoch,
+          'local_date': _dateKey(draft.occurredAt),
+          'timezone': draft.occurredAt.timeZoneName,
+          'note': draft.note,
+          if (draft.customSplit != null)
+            'custom_split': draft.customSplit! ? 1 : 0,
+          'outside_budget': draft.outsideBudget ? 1 : 0,
+          'initiated_by_member_id': draft.initiatedByMemberId,
+          'recorded_by_member_id': draft.recordedByMemberId,
+          'visibility': draft.visibility.name,
+          'recurring_rule_id': recurringRuleId,
+          'created_at': now,
+          'updated_at': now,
+        },
+      );
       await _insertMembers(
         txn,
         transactionId,
@@ -1444,7 +1501,10 @@ if(draft.recoveryFor!=null)...{'recovery_for':draft.recoveryFor,'recovery_kind':
         summary: '创建账目 ¥${draft.amount.toStringAsFixed(2)}',
         occurredAt: now,
       );
-return LedgerEntry(entryUuid:transactionUuid,recoveryFor:draft.recoveryFor,recoveryKind:draft.recoveryKind,
+      return LedgerEntry(
+        entryUuid: transactionUuid,
+        recoveryFor: draft.recoveryFor,
+        recoveryKind: draft.recoveryKind,
         id: transactionId,
         type: draft.type,
         amount: draft.amount,
@@ -1476,8 +1536,11 @@ return LedgerEntry(entryUuid:transactionUuid,recoveryFor:draft.recoveryFor,recov
     await db.transaction((Transaction txn) async {
       final LedgerEntry? current = await _entryById(txn, previous.id);
       if (current == null) throw StateError('账目已被删除，请刷新后重试');
-if((current.type!=next.type||_minor(current.amount)!=_minor(next.amount))&&await _hasRecovery(txn,current))throw StateError('修改金额或类型前请先解除退款或报销关联');
-if (current.type == EntryType.adjustment ||
+      if ((current.type != next.type ||
+              _minor(current.amount) != _minor(next.amount)) &&
+          await _hasRecovery(txn, current))
+        throw StateError('修改金额或类型前请先解除退款或报销关联');
+      if (current.type == EntryType.adjustment ||
           next.type == EntryType.adjustment) {
         throw StateError('余额调整请通过账户余额更正');
       }
@@ -1713,8 +1776,9 @@ if (current.type == EntryType.adjustment ||
     );
     if (rows.isEmpty) return false;
     final LedgerEntry current = (await _entryById(txn, entry.id))!;
-if(await _hasRecovery(txn,current))throw StateError('请先在原支出详情中解除退款或报销关联');
-if (current.type == EntryType.adjustment) {
+    if (await _hasRecovery(txn, current))
+      throw StateError('请先在原支出详情中解除退款或报销关联');
+    if (current.type == EntryType.adjustment) {
       throw StateError('余额调整记录用于保持账户历史一致，不能删除');
     }
     final List<WalletSource> walletSources = current.walletSources.isNotEmpty
@@ -3580,8 +3644,10 @@ if (current.type == EntryType.adjustment) {
   ) {
     final EntryType type = EntryType.values.byName(row['type'] as String);
     return LedgerEntry(
-id: row['id'] as int,
-recoveryFor:row['recovery_for'] as String?,recoveryKind:row['recovery_kind'] as String?,recoveredMinor:row['recovered_minor'] as int? ?? 0,
+      id: row['id'] as int,
+      recoveryFor: row['recovery_for'] as String?,
+      recoveryKind: row['recovery_kind'] as String?,
+      recoveredMinor: row['recovered_minor'] as int? ?? 0,
       type: type,
       amount: (row['amount_minor'] as int) / 100,
       category:

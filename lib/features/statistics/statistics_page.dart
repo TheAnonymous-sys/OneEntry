@@ -142,11 +142,15 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       ],
                     ),
                     const SizedBox(height: 8),
-if(_mode=='day'||(_mode=='year'&&range.end.month==1)||DateUtils.isSameDay(range.start,range.end))...[
-if(_showIncome) _amountBar(context,income,expense,true),
-if(_showExpense) _amountBar(context,expense,income,false),
-const SizedBox(height:8),
-]else ...[ 
+                    if (_mode == 'day' ||
+                        (_mode == 'year' && range.end.month == 1) ||
+                        DateUtils.isSameDay(range.start, range.end)) ...[
+                      if (_showIncome)
+                        _amountBar(context, income, expense, true),
+                      if (_showExpense)
+                        _amountBar(context, expense, income, false),
+                      const SizedBox(height: 8),
+                    ] else ...[
                       _InteractiveLineChart(
                         entries: entries,
                         range: range,
@@ -170,7 +174,9 @@ const SizedBox(height:8),
                       ),
                     ],
                     Text(
-DateUtils.isSameDay(previous.start,previous.end)?'对比 ${previous.start.year}/${previous.start.month}/${previous.start.day}':'对比 ${previous.start.year}/${previous.start.month}/${previous.start.day} 至 ${previous.end.year}/${previous.end.month}/${previous.end.day}',
+                      DateUtils.isSameDay(previous.start, previous.end)
+                          ? '对比 ${previous.start.year}/${previous.start.month}/${previous.start.day}'
+                          : '对比 ${previous.start.year}/${previous.start.month}/${previous.start.day} 至 ${previous.end.year}/${previous.end.month}/${previous.end.day}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 6),
@@ -293,16 +299,36 @@ DateUtils.isSameDay(previous.start,previous.end)?'对比 ${previous.start.year}/
       await widget.controller.updateEntry(entry, updated);
     }
   }
-Widget _amountBar(BuildContext context,double amount,double other,bool income){
-final maximum=math.max(amount,other);
-return Padding(padding:const EdgeInsets.symmetric(vertical:6),child:LinearProgressIndicator(value:maximum<=0?0:amount/maximum,minHeight:12,borderRadius:BorderRadius.circular(6),color:income?AppTheme.ledgerOf(context).income:AppTheme.ledgerOf(context).expense,semanticsLabel:income?'收入':'支出',semanticsValue:amount.toStringAsFixed(2)));
-}
+
+  Widget _amountBar(
+    BuildContext context,
+    double amount,
+    double other,
+    bool income,
+  ) {
+    final maximum = math.max(amount, other);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: LinearProgressIndicator(
+        value: maximum <= 0 ? 0 : amount / maximum,
+        minHeight: 12,
+        borderRadius: BorderRadius.circular(6),
+        color: income
+            ? AppTheme.ledgerOf(context).income
+            : AppTheme.ledgerOf(context).expense,
+        semanticsLabel: income ? '收入' : '支出',
+        semanticsValue: amount.toStringAsFixed(2),
+      ),
+    );
+  }
+
   List<LedgerEntry> _entries(({DateTime start, DateTime end}) range) => widget
       .controller
       .entries
       .where(
         (entry) =>
-entry.netAmount>0 && entry.occurredAt.compareTo(range.start) >= 0 &&
+            entry.netAmount > 0 &&
+            entry.occurredAt.compareTo(range.start) >= 0 &&
             entry.occurredAt.compareTo(range.end) <= 0 &&
             entry.type != EntryType.transfer &&
             entry.type != EntryType.adjustment,
@@ -347,7 +373,7 @@ entry.netAmount>0 && entry.occurredAt.compareTo(range.start) >= 0 &&
             .where((LedgerMember member) => member.id == id && !member.archived)
             .firstOrNull;
         if (member == null) continue;
-final double share=entry.netShare(id);
+        final double share = entry.netShare(id);
         values.update(id, (value) => value + share, ifAbsent: () => share);
       }
     }
@@ -787,7 +813,12 @@ class _BreakdownCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-Flex(direction:MediaQuery.sizeOf(context).width<450||MediaQuery.textScalerOf(context).scale(14)>18?Axis.vertical:Axis.horizontal,
+            Flex(
+              direction:
+                  MediaQuery.sizeOf(context).width < 450 ||
+                      MediaQuery.textScalerOf(context).scale(14) > 18
+                  ? Axis.vertical
+                  : Axis.horizontal,
               children: <Widget>[
                 SizedBox(
                   width: 166,
@@ -804,7 +835,13 @@ Flex(direction:MediaQuery.sizeOf(context).width<450||MediaQuery.textScalerOf(con
                   ),
                 ),
                 const SizedBox(width: 12),
-Flexible(fit:FlexFit.loose,flex:MediaQuery.sizeOf(context).width<450||MediaQuery.textScalerOf(context).scale(14)>18?0:1,
+                Flexible(
+                  fit: FlexFit.loose,
+                  flex:
+                      MediaQuery.sizeOf(context).width < 450 ||
+                          MediaQuery.textScalerOf(context).scale(14) > 18
+                      ? 0
+                      : 1,
                   child: Column(
                     children: slices.take(6).map((item) {
                       return Padding(

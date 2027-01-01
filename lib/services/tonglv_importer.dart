@@ -50,14 +50,16 @@ class TonglvImportBundle {
     required this.members,
     required this.accounts,
     required this.entries,
-required this.backupVersion,this.platform,this.exclusions=const {},
+    required this.backupVersion,
+    this.platform,
+    this.exclusions = const {},
   });
   final List<TonglvMember> members;
   final List<TonglvAccount> accounts;
   final List<TonglvEntry> entries;
-final int backupVersion;
-final String? platform;
-final Map<String,int> exclusions;
+  final int backupVersion;
+  final String? platform;
+  final Map<String, int> exclusions;
 }
 
 class TonglvImporter {

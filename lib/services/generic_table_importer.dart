@@ -127,9 +127,9 @@ class GenericTableImporter {
         : ShiguangxuImporter.readSpreadsheetRows(bytes);
     if (rows.isEmpty) throw const FormatException('表格中没有数据');
 
-final payment=_payment(rows);
-if(payment!=null)return payment;
-final _Mapping mapping = _findMapping(rows);
+    final payment = _payment(rows);
+    if (payment != null) return payment;
+    final _Mapping mapping = _findMapping(rows);
     if (mapping.date < 0 ||
         (mapping.amount < 0 && mapping.income < 0 && mapping.expense < 0)) {
       throw const FormatException('无法识别日期列和金额列；请确认表格至少包含这两个字段');
@@ -334,48 +334,123 @@ final _Mapping mapping = _findMapping(rows);
     return -1;
   }
 
-static TonglvImportBundle? _payment(List<List<String>> rows){
-final index=rows.indexWhere((row)=>row.contains('交易时间')&&row.contains('收/支')&&(row.contains('交易单号')||row.contains('交易订单号')));
-if(index<0)return null;
-final header=rows[index];
-final wechat=header.contains('交易单号');
-final platform=wechat?'微信支付':'支付宝';
-final entries=<TonglvEntry>[];
-final accounts=<String,TonglvAccount>{};
-final excluded=<String,int>{};
-void skip(String reason)=>excluded.update(reason,(n)=>n+1,ifAbsent:()=>1);
-for(final row in rows.skip(index+1)){
-String field(String name)=>_clean(_cell(row,header.indexOf(name)));
-final side=field('收/支');
-final status=field(wechat?'当前状态':'交易状态');
-final type=field(wechat?'交易类型':'交易分类');
-if(side!='收入'&&side!='支出'){skip('不计收支');continue;}
-if(status.contains('退款')||type.contains('退款')){skip('退款相关，需另行核对');continue;}
-if(!const {'交易成功','支付成功','已转账','已到账','已存入零钱','对方已收钱','朋友已收钱','已收钱','收款成功'}.contains(status)){skip('其他状态');continue;}
-final time=field('交易时间');
-final serial=double.tryParse(time);
-final date=serial!=null&&serial>20000&&serial<80000
-?DateTime(1899,12,30).add(Duration(seconds:(serial*86400).round())):_date(time);
-final value=_number(field(wechat?'金额(元)':'金额'));
-final order=field(wechat?'交易单号':'交易订单号');
-if(date==null||value==null||!value.isFinite||value<=0||order.isEmpty||order=='/'||order.contains(RegExp(r'[Ee][+-]\d+'))){skip('缺少有效时间、金额或单号');continue;}
-final payment=field(wechat?'支付方式':'收/付款方式');
-final name=payment.isEmpty||payment=='/'?platform:wechat&&payment=='零钱'?'微信零钱':payment;
-final key='pay-${_fnv1a(name)}';
-accounts.putIfAbsent(key,()=>TonglvAccount(sourceId:key,name:name));
-final description={field('交易对方'),field(wechat?'商品':'商品说明'),field('备注')}.where((s)=>s.isNotEmpty&&s!='/').join(' · ');
-entries.add(TonglvEntry(sourceId:'${wechat?'wx':'ali'}-$order',title:description,note:'',amount:side=='收入'?value:-value,occurredAt:date,accountSourceId:key,category:const {'餐饮美食':'餐饮','交通出行':'交通','日用百货':'日用','医疗健康':'医疗','服饰装扮':'购物'}[type]??type,memberSourceIds:const []));
-}
-if(entries.isEmpty)throw FormatException('$platform 没有可直接导入的成功收支，退款及不计收支项已排除');
-return TonglvImportBundle(members:const [],accounts:accounts.values.toList(),entries:entries,backupVersion:1,platform:platform,exclusions:excluded);
-}
+  static TonglvImportBundle? _payment(List<List<String>> rows) {
+    final index = rows.indexWhere(
+      (row) =>
+          row.contains('交易时间') &&
+          row.contains('收/支') &&
+          (row.contains('交易单号') || row.contains('交易订单号')),
+    );
+    if (index < 0) return null;
+    final header = rows[index];
+    final wechat = header.contains('交易单号');
+    final platform = wechat ? '微信支付' : '支付宝';
+    final entries = <TonglvEntry>[];
+    final accounts = <String, TonglvAccount>{};
+    final excluded = <String, int>{};
+    void skip(String reason) =>
+        excluded.update(reason, (n) => n + 1, ifAbsent: () => 1);
+    for (final row in rows.skip(index + 1)) {
+      String field(String name) => _clean(_cell(row, header.indexOf(name)));
+      final side = field('收/支');
+      final status = field(wechat ? '当前状态' : '交易状态');
+      final type = field(wechat ? '交易类型' : '交易分类');
+      if (side != '收入' && side != '支出') {
+        skip('不计收支');
+        continue;
+      }
+      if (status.contains('退款') || type.contains('退款')) {
+        skip('退款相关，需另行核对');
+        continue;
+      }
+      if (!const {
+        '交易成功',
+        '支付成功',
+        '已转账',
+        '已到账',
+        '已存入零钱',
+        '对方已收钱',
+        '朋友已收钱',
+        '已收钱',
+        '收款成功',
+      }.contains(status)) {
+        skip('其他状态');
+        continue;
+      }
+      final time = field('交易时间');
+      final serial = double.tryParse(time);
+      final date = serial != null && serial > 20000 && serial < 80000
+          ? DateTime(
+              1899,
+              12,
+              30,
+            ).add(Duration(seconds: (serial * 86400).round()))
+          : DateTime.tryParse(time) ?? _date(time);
+      final value = _number(field(wechat ? '金额(元)' : '金额'));
+      final order = field(wechat ? '交易单号' : '交易订单号');
+      if (date == null ||
+          value == null ||
+          !value.isFinite ||
+          value <= 0 ||
+          order.isEmpty ||
+          order == '/' ||
+          order.contains(RegExp(r'[Ee][+-]\d+'))) {
+        skip('缺少有效时间、金额或单号');
+        continue;
+      }
+      final payment = field(wechat ? '支付方式' : '收/付款方式');
+      final name = payment.isEmpty || payment == '/'
+          ? platform
+          : wechat && payment == '零钱'
+          ? '微信零钱'
+          : payment;
+      final key = 'pay-${_fnv1a(name)}';
+      accounts.putIfAbsent(key, () => TonglvAccount(sourceId: key, name: name));
+      final description = {
+        field('交易对方'),
+        field(wechat ? '商品' : '商品说明'),
+        field('备注'),
+      }.where((s) => s.isNotEmpty && s != '/').join(' · ');
+      entries.add(
+        TonglvEntry(
+          sourceId: '${wechat ? 'wx' : 'ali'}-$order',
+          title: description,
+          note: '',
+          amount: side == '收入' ? value : -value,
+          occurredAt: date,
+          accountSourceId: key,
+          category:
+              const {
+                '餐饮美食': '餐饮',
+                '交通出行': '交通',
+                '日用百货': '日用',
+                '医疗健康': '医疗',
+                '服饰装扮': '购物',
+              }[type] ??
+              type,
+          memberSourceIds: const [],
+        ),
+      );
+    }
+    if (entries.isEmpty)
+      throw FormatException('$platform 没有可直接导入的成功收支，退款及不计收支项已排除');
+    return TonglvImportBundle(
+      members: const [],
+      accounts: accounts.values.toList(),
+      entries: entries,
+      backupVersion: 1,
+      platform: platform,
+      exclusions: excluded,
+    );
+  }
 
-static List<List<String>> _csvRows(Uint8List bytes) {
+  static List<List<String>> _csvRows(Uint8List bytes) {
     final String text = utf8
         .decode(bytes, allowMalformed: true)
         .replaceFirst('\ufeff', '');
-final paymentCsv=text.contains('交易时间,交易分类,交易对方')||text.contains('交易时间,交易类型,交易对方');
-final List<List<String>> rows = <List<String>>[];
+    final paymentCsv =
+        text.contains('交易时间,交易分类,交易对方') || text.contains('交易时间,交易类型,交易对方');
+    final List<List<String>> rows = <List<String>>[];
     List<String> row = <String>[];
     final StringBuffer cell = StringBuffer();
     bool quoted = false;
@@ -394,7 +469,8 @@ final List<List<String>> rows = <List<String>>[];
         }
       } else if (char == '"') {
         quoted = true;
- } else if(char==',' || (!paymentCsv&&(char=='\t'||char==';'))){
+      } else if (char == ',' ||
+          (!paymentCsv && (char == '\t' || char == ';'))) {
         row.add(cell.toString());
         cell.clear();
       } else if (char == '\n') {

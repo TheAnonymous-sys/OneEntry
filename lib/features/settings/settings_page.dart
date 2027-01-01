@@ -1667,7 +1667,7 @@ class _SettingsPageState extends State<SettingsPage>
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
                 ),
                 subtitle: Text(
-'微信支付 XLSX、支付宝 CSV 或其他含日期和金额的表格',
+                  '微信支付 XLSX、支付宝 CSV 或其他含日期和金额的表格',
                   textAlign: TextAlign.center,
                 ),
               ),
@@ -1727,11 +1727,28 @@ class _SettingsPageState extends State<SettingsPage>
         () => BackupService.importBackup(
           widget.controller,
           source: source,
-confirmPayment:(summary)async{
-if(!mounted)return false;
-return await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:const Text('核对账单导入范围'),content:SingleChildScrollView(child:Text(summary)),actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('取消')),FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('追加流水'))]))??false;
-},
-confirmRestore: (BackupSummary summary) async {
+          confirmPayment: (summary) async {
+            if (!mounted) return false;
+            return await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('核对账单导入范围'),
+                    content: SingleChildScrollView(child: Text(summary)),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('取消'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('追加流水'),
+                      ),
+                    ],
+                  ),
+                ) ??
+                false;
+          },
+          confirmRestore: (BackupSummary summary) async {
             if (!mounted) return false;
             final String time = summary.exportedAt == null
                 ? '未知'

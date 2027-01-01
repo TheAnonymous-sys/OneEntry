@@ -1445,7 +1445,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true) return;
-try{await widget.controller.deleteEntries(entries);}on StateError catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.message)));return;}
+    try {
+      await widget.controller.deleteEntries(entries);
+    } on StateError catch (e) {
+      if (mounted)
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
     if (mounted) {
       _exitSelection();
       ScaffoldMessenger.of(
@@ -1650,35 +1658,43 @@ class _SummaryCard extends StatelessWidget {
                     ? Row(
                         children: <Widget>[
                           Expanded(
-child: FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(
-                              loadingBudget
-                                  ? '正在读取预算…'
-                                  : hasBudget
-                                  ? '${month ?? ''}月预算 ¥${budget!.toStringAsFixed(2)}'
-                                  : '${month ?? ''}月未设置预算',
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                loadingBudget
+                                    ? '正在读取预算…'
+                                    : hasBudget
+                                    ? '${month ?? ''}月预算 ¥${budget!.toStringAsFixed(2)}'
+                                    : '${month ?? ''}月未设置预算',
 
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.white,
+                                ),
                               ),
-)),
+                            ),
                           ),
                           if (!loadingBudget && hasBudget) ...<Widget>[
                             const SizedBox(width: 10),
                             Expanded(
-child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerRight,child:Text(
-                                over
-                                    ? '超支 ¥${(spent - budget!).toStringAsFixed(2)}'
-                                    : '剩余 ¥${(budget! - spent).toStringAsFixed(2)}',
-                                textAlign: TextAlign.right,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: over
-                                      ? const Color(0xFFFFD5D5)
-                                      : Colors.white,
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  over
+                                      ? '超支 ¥${(spent - budget!).toStringAsFixed(2)}'
+                                      : '剩余 ¥${(budget! - spent).toStringAsFixed(2)}',
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    color: over
+                                        ? const Color(0xFFFFD5D5)
+                                        : Colors.white,
+                                  ),
                                 ),
-)),
+                              ),
                             ),
                             const Icon(
                               Icons.chevron_right,
@@ -1850,10 +1866,10 @@ class _EntryTile extends StatelessWidget {
         ? '余额调整'
         : transfer
         ? '转账'
-:entry.recoveryKind??entry.category;
+        : entry.recoveryKind ?? entry.category;
     final String noteText = <String>[
-if(entry.recoveredMinor>0)'实付 ¥${entry.netAmount.toStringAsFixed(2)}',
-if(entry.outsideBudget)'预算外',
+      if (entry.recoveredMinor > 0) '实付 ¥${entry.netAmount.toStringAsFixed(2)}',
+      if (entry.outsideBudget) '预算外',
       if (entry.note.isNotEmpty) entry.note,
     ].join(' · ');
     final bool enlarged =
@@ -2121,8 +2137,13 @@ if(entry.outsideBudget)'预算外',
   }
 
   Future<void> _confirmDelete(BuildContext context) async {
-if(entry.recoveryFor!=null||entry.recoveredMinor>0){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('请先在原支出详情解除关联')));return;}
-final bool? confirmed = await showDialog<bool>(
+    if (entry.recoveryFor != null || entry.recoveredMinor > 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('请先在原支出详情解除关联')));
+      return;
+    }
+    final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: const Text('删除这笔账目？'),

@@ -223,10 +223,21 @@ class LedgerController extends ChangeNotifier {
   }
 
   List<LedgerEntry> get visibleEntries => entries;
-Future<void> linkRecovery(LedgerEntry expense,LedgerEntry income,String kind,{bool unlink=false})async{
-await _repository.linkRecovery(expense.entryUuid!,income.id,kind,unlink:unlink);
-await initialize();
-}
+  Future<void> linkRecovery(
+    LedgerEntry expense,
+    LedgerEntry income,
+    String kind, {
+    bool unlink = false,
+  }) async {
+    await _repository.linkRecovery(
+      expense.entryUuid!,
+      income.id,
+      kind,
+      unlink: unlink,
+    );
+    await initialize();
+  }
+
   double incomeForMonth(DateTime month) => entriesForMonth(month)
       .where((LedgerEntry entry) => entry.type == EntryType.income)
       .fold(0, (double sum, LedgerEntry entry) => sum + entry.netAmount);

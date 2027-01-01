@@ -1395,7 +1395,7 @@ class _MemberDetailPage extends StatelessWidget {
   }
 
   double _memberAmount(LedgerEntry entry) {
-return entry.netShare(memberId);
+    return entry.netShare(memberId);
   }
 
   Future<void> _deleteMember(BuildContext context, LedgerMember member) async {
