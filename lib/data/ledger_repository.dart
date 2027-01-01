@@ -3345,29 +3345,37 @@ SELECT t.*, c.name AS category_name, r.frequency AS recurring_frequency,
     ''');
   }
 
-Future<Set<String>> knownPayments()async{
-final db=await _appDatabase.database;
-await _ensureTrash(db);
-return _knownPayments(db);
-}
-Future<Set<String>> _knownPayments(DatabaseExecutor db)async{
-final known=<String>{};
-final active=<String>{};
-for(final row in await db.query('transactions',columns:['uuid'])){
-active.add(row['uuid'] as String);
-}
-for(final row in await db.query('entry_trash',columns:['payload'])){
-final data=jsonDecode(row['payload'] as String);
-active.add(data['transactions'][0]['uuid'] as String);
-}
-const prefix='generic_table-transaction-';
-for(final id in active.where((s)=>s.startsWith(prefix))){known.add(id.substring(prefix.length));}
-for(final row in await db.query('settings',where:"key GLOB 'payment.match.*'")){
-if(active.contains(row['value']))known.add((row['key'] as String).substring('payment.match.'.length));
-}
-return known;
-}
-Future<({int imported, int skipped, int members, int accounts})> importTonglv(
+  Future<Set<String>> knownPayments() async {
+    final db = await _appDatabase.database;
+    await _ensureTrash(db);
+    return _knownPayments(db);
+  }
+
+  Future<Set<String>> _knownPayments(DatabaseExecutor db) async {
+    final known = <String>{};
+    final active = <String>{};
+    for (final row in await db.query('transactions', columns: ['uuid'])) {
+      active.add(row['uuid'] as String);
+    }
+    for (final row in await db.query('entry_trash', columns: ['payload'])) {
+      final data = jsonDecode(row['payload'] as String);
+      active.add(data['transactions'][0]['uuid'] as String);
+    }
+    const prefix = 'generic_table-transaction-';
+    for (final id in active.where((s) => s.startsWith(prefix))) {
+      known.add(id.substring(prefix.length));
+    }
+    for (final row in await db.query(
+      'settings',
+      where: "key GLOB 'payment.match.*'",
+    )) {
+      if (active.contains(row['value']))
+        known.add((row['key'] as String).substring('payment.match.'.length));
+    }
+    return known;
+  }
+
+  Future<({int imported, int skipped, int members, int accounts})> importTonglv(
     TonglvImportBundle bundle, {
     String sourceApp = 'tonglv',
     String sourceLabel = '同旅迁移备份',
@@ -3375,22 +3383,37 @@ Future<({int imported, int skipped, int members, int accounts})> importTonglv(
     final Database db = await _appDatabase.database;
     return db.transaction((Transaction txn) async {
       final int now = DateTime.now().millisecondsSinceEpoch;
-final payment=bundle.platform!=null&&sourceApp=='generic_table';
-final known=<String>{};
-if(payment){
-await _ensureTrash(txn);
-known.addAll(await _knownPayments(txn));
-final used=<String>{};
-for(final match in bundle.matches.entries){
-if(known.contains(match.key))continue;
-final row=await txn.query('transactions',columns:['uuid'],where:'uuid=?',whereArgs:[match.value]);
-if(row.isEmpty||!used.add(match.value))throw StateError('匹配账目已变化，请重新核对');
-await txn.insert('settings',{'key':'payment.match.${match.key}','value':match.value,'updated_at':now},conflictAlgorithm:ConflictAlgorithm.replace);
-known.add(match.key);
-}
-}
-final requiredAccounts=payment?bundle.entries.where((e)=>!known.contains(e.sourceId)).map((e)=>e.accountSourceId).toSet():null;
-final Map<String, int> memberIds = <String, int>{};
+      final payment = bundle.platform != null && sourceApp == 'generic_table';
+      final known = <String>{};
+      if (payment) {
+        await _ensureTrash(txn);
+        known.addAll(await _knownPayments(txn));
+        final used = <String>{};
+        for (final match in bundle.matches.entries) {
+          if (known.contains(match.key)) continue;
+          final row = await txn.query(
+            'transactions',
+            columns: ['uuid'],
+            where: 'uuid=?',
+            whereArgs: [match.value],
+          );
+          if (row.isEmpty || !used.add(match.value))
+            throw StateError('匹配账目已变化，请重新核对');
+          await txn.insert('settings', {
+            'key': 'payment.match.${match.key}',
+            'value': match.value,
+            'updated_at': now,
+          }, conflictAlgorithm: ConflictAlgorithm.replace);
+          known.add(match.key);
+        }
+      }
+      final requiredAccounts = payment
+          ? bundle.entries
+                .where((e) => !known.contains(e.sourceId))
+                .map((e) => e.accountSourceId)
+                .toSet()
+          : null;
+      final Map<String, int> memberIds = <String, int>{};
       int newMembers = 0;
       for (final TonglvMember member in bundle.members) {
         final List<Map<String, Object?>> rows = await txn.query(
@@ -3436,27 +3459,38 @@ final Map<String, int> memberIds = <String, int>{};
       final Map<String, int> accountIds = <String, int>{};
       int newAccounts = 0;
       for (final TonglvAccount account in bundle.accounts) {
-if(requiredAccounts!=null&&!requiredAccounts.contains(account.sourceId))continue;
-final mapped=bundle.targets[account.sourceId];
-if(payment&&mapped!=null){
-if((await txn.query('accounts',columns:['id'],where:'id=? AND archived_at IS NULL',whereArgs:[mapped])).isEmpty)throw StateError('所选账户已不可用');
-accountIds[account.sourceId]=mapped;
-continue;
-}
-final List<Map<String, Object?>> rows = await txn.query(
+        if (requiredAccounts != null &&
+            !requiredAccounts.contains(account.sourceId))
+          continue;
+        final mapped = bundle.targets[account.sourceId];
+        if (payment && mapped != null) {
+          if ((await txn.query(
+            'accounts',
+            columns: ['id'],
+            where: 'id=? AND archived_at IS NULL',
+            whereArgs: [mapped],
+          )).isEmpty)
+            throw StateError('所选账户已不可用');
+          accountIds[account.sourceId] = mapped;
+          continue;
+        }
+        final List<Map<String, Object?>> rows = await txn.query(
           'accounts',
-columns: <String>['id','archived_at'],
+          columns: <String>['id', 'archived_at'],
           where: 'name = ?',
           whereArgs: <Object?>[account.name],
           limit: 1,
         );
         final int localId;
         if (rows.isNotEmpty) {
-if(payment&&rows.first['archived_at']!=null)throw StateError('同名账户已归档，请映射到其他账户');
-localId = rows.first['id'] as int;
+          if (payment && rows.first['archived_at'] != null)
+            throw StateError('同名账户已归档，请映射到其他账户');
+          localId = rows.first['id'] as int;
         } else {
           localId = await txn.insert('accounts', <String, Object?>{
-'uuid':payment?_uuid('payment-account-${account.sourceId}',now):'tonglv-account-${account.sourceId}',
+            'uuid': payment
+                ? _uuid('payment-account-${account.sourceId}', now)
+                : 'tonglv-account-${account.sourceId}',
             'name': account.name,
             'type': 'wallet',
             'icon': 'wallet',
@@ -3478,7 +3512,9 @@ localId = rows.first['id'] as int;
         accountIds[account.sourceId] = localId;
       }
       final int fallbackAccountId = accountIds.values.isNotEmpty
-? accountIds.values.first : payment ? -1
+          ? accountIds.values.first
+          : payment
+          ? -1
           : ((await txn.query(
                   'accounts',
                   columns: <String>['id'],
@@ -3497,9 +3533,13 @@ localId = rows.first['id'] as int;
       int imported = 0;
       int skipped = 0;
       for (final TonglvEntry entry in bundle.entries) {
-if(payment&&!known.add(entry.sourceId)){skipped++;continue;}
-if(payment&&!accountIds.containsKey(entry.accountSourceId))throw StateError('未映射支付账户');
-final int duplicate =
+        if (payment && !known.add(entry.sourceId)) {
+          skipped++;
+          continue;
+        }
+        if (payment && !accountIds.containsKey(entry.accountSourceId))
+          throw StateError('未映射支付账户');
+        final int duplicate =
             Sqflite.firstIntValue(
               await txn.rawQuery(
                 'SELECT COUNT(*) FROM transactions WHERE source_app = ? AND source_row_key = ?',
@@ -3584,12 +3624,15 @@ final int duplicate =
           'sort_order': 0,
         });
         final int delta = type == 'expense' ? -amountMinor : amountMinor;
-if(payment&&bundle.historyOnly){
-await txn.rawUpdate('UPDATE accounts SET opening_balance_minor=opening_balance_minor-?,updated_at=? WHERE id=?',[delta,now,accountId]);
-imported++;
-continue;
-}
-await txn.rawUpdate(
+        if (payment && bundle.historyOnly) {
+          await txn.rawUpdate(
+            'UPDATE accounts SET opening_balance_minor=opening_balance_minor-?,updated_at=? WHERE id=?',
+            [delta, now, accountId],
+          );
+          imported++;
+          continue;
+        }
+        await txn.rawUpdate(
           'UPDATE accounts SET balance_minor = balance_minor + ?, updated_at = ? WHERE id = ?',
           <Object?>[delta, now, accountId],
         );

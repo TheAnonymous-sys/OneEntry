@@ -51,20 +51,20 @@ class TonglvImportBundle {
     required this.accounts,
     required this.entries,
     required this.backupVersion,
-this.platform,
-this.historyOnly=false,
-this.targets=const {},
-this.matches=const {},
+    this.platform,
+    this.historyOnly = false,
+    this.targets = const {},
+    this.matches = const {},
     this.exclusions = const {},
   });
   final List<TonglvMember> members;
   final List<TonglvAccount> accounts;
   final List<TonglvEntry> entries;
   final int backupVersion;
-final String? platform;
-final bool historyOnly;
-final Map<String,int> targets;
-final Map<String,String> matches;
+  final String? platform;
+  final bool historyOnly;
+  final Map<String, int> targets;
+  final Map<String, String> matches;
   final Map<String, int> exclusions;
 }
 

@@ -192,8 +192,8 @@ class LedgerController extends ChangeNotifier {
     await initialize();
   }
 
-Future<Set<String>> knownPayments()=>_repository.knownPayments();
-Future<({int imported, int skipped, int members, int accounts})> importTonglv(
+  Future<Set<String>> knownPayments() => _repository.knownPayments();
+  Future<({int imported, int skipped, int members, int accounts})> importTonglv(
     TonglvImportBundle bundle, {
     String sourceApp = 'tonglv',
     String sourceLabel = '同旅迁移备份',

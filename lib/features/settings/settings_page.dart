@@ -1728,10 +1728,10 @@ class _SettingsPageState extends State<SettingsPage>
         () => BackupService.importBackup(
           widget.controller,
           source: source,
-reviewPayment:(bundle,known)async{
-if(!mounted)return null;
-return reviewPaymentBill(context,widget.controller,bundle,known);
-},
+          reviewPayment: (bundle, known) async {
+            if (!mounted) return null;
+            return reviewPaymentBill(context, widget.controller, bundle, known);
+          },
           confirmRestore: (BackupSummary summary) async {
             if (!mounted) return false;
             final String time = summary.exportedAt == null

@@ -69,7 +69,8 @@ class BackupService {
     LedgerController controller, {
     ImportSource source = ImportSource.automatic,
     Future<bool> Function(BackupSummary summary)? confirmRestore,
-Future<TonglvImportBundle?> Function(TonglvImportBundle,Set<String>)? reviewPayment,
+    Future<TonglvImportBundle?> Function(TonglvImportBundle, Set<String>)?
+    reviewPayment,
   }) async {
     final PickedDocument? document = await SystemFileService.open(
       mimeTypes: const <String>[
@@ -86,18 +87,21 @@ Future<TonglvImportBundle?> Function(TonglvImportBundle,Set<String>)? reviewPaym
     await SnapshotService.create(controller, reason: 'before_import');
     Future<String?> importTable(TonglvImportBundle bundle) async {
       final platform = bundle.platform;
-if(platform!=null){
-if(reviewPayment==null)throw StateError('支付账单需要先核对');
-final decision=await reviewPayment(bundle,await controller.knownPayments());
-if(decision==null)return null;
-bundle=decision;
-}
+      if (platform != null) {
+        if (reviewPayment == null) throw StateError('支付账单需要先核对');
+        final decision = await reviewPayment(
+          bundle,
+          await controller.knownPayments(),
+        );
+        if (decision == null) return null;
+        bundle = decision;
+      }
       final result = await controller.importTonglv(
         bundle,
         sourceApp: 'generic_table',
         sourceLabel: platform ?? '通用表格导入',
       );
-return '${platform??'自动识别'}导入 ${result.imported} 条，已匹配 ${bundle.matches.length} 条，跳过重复 ${result.skipped} 条，新增账户 ${result.accounts} 个';
+      return '${platform ?? '自动识别'}导入 ${result.imported} 条，已匹配 ${bundle.matches.length} 条，跳过重复 ${result.skipped} 条，新增账户 ${result.accounts} 个';
     }
 
     Uint8List jsonBytes;
