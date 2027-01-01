@@ -173,7 +173,7 @@ class LedgerEntry {
     this.recurringFrequency = 'month',
     this.enteredAt,
     this.entryUuid,
-    this.adjustmentDelta = 0,
+this.adjustmentDelta = 0,this.recoveryFor,this.recoveryKind,this.recoveredMinor=0,
   });
 
   final int id;
@@ -200,7 +200,24 @@ class LedgerEntry {
   final String recurringFrequency;
   final DateTime? enteredAt;
   final String? entryUuid;
-  final double adjustmentDelta;
+final double adjustmentDelta;
+final String? recoveryFor;
+final String? recoveryKind;
+final int recoveredMinor;
+double get netAmount => recoveryFor!=null ? 0 : ((amount*100).round()-recoveredMinor)/100;
+double netShare(int id){
+if(memberIds.isEmpty || amount<=0 || recoveryFor!=null)return 0;
+if(memberShares.isEmpty)return memberIds.contains(id)?netAmount/memberIds.length:0;
+int before=0;
+final gross=(amount*100).round();
+final net=gross-recoveredMinor;
+for(final share in memberShares){
+final next=before+(share.amount*100).round();
+if(share.memberId==id)return ((next*net/gross).round()-(before*net/gross).round())/100;
+before=next;
+}
+return 0;
+}
 
   bool get usesCustomSplit {
     if (memberShares.isEmpty || memberIds.length < 2) return false;

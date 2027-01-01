@@ -4,7 +4,12 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 class AppDatabase {
-  static const int schemaVersion = 13;
+static const int schemaVersion = 14;
+static Future<void> _migrate13To14(DatabaseExecutor db) async {
+await db.execute('ALTER TABLE transactions ADD COLUMN recovery_for TEXT');
+await db.execute("ALTER TABLE transactions ADD COLUMN recovery_kind TEXT CHECK(recovery_kind IN ('退款','报销'))");
+await db.execute('CREATE INDEX idx_recovery_for ON transactions(recovery_for)');
+}
   static const String fileName = 'oneentry.db';
 
   AppDatabase({
@@ -48,7 +53,8 @@ class AppDatabase {
         if (version >= 11) await _migrate10To11(db);
         if (version >= 12) await _migrate11To12(db);
         if (version >= 13) await _migrate12To13(db);
-        if (_seedOnCreate) await _seed(db);
+if(version>=14) await _migrate13To14(db);
+if (_seedOnCreate) await _seed(db);
       },
       onUpgrade: (Database db, int oldVersion, int newVersion) async {
         await db.transaction((Transaction txn) async {
@@ -101,7 +107,8 @@ class AppDatabase {
             await _migrate12To13(txn);
             version = 13;
           }
-          if (version != newVersion) {
+if(version<14 && newVersion>=14){await _migrate13To14(txn);version=14;}
+if (version != newVersion) {
             throw StateError(
               'Missing database migration: $version → $newVersion',
             );

@@ -537,7 +537,13 @@ class MainActivity : FlutterActivity() {
                 result?.success(true)
             } else {
                 val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                result?.success(mapOf("name" to displayName(uri), "bytes" to bytes))
+                    val name = displayName(uri)
+                    val dataBytes = if (name.endsWith(".csv", ignoreCase = true) &&
+                        runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)) }.isFailure) {
+                        java.nio.charset.Charset.forName("GB18030").newDecoder()
+                            .decode(java.nio.ByteBuffer.wrap(bytes)).toString().toByteArray(Charsets.UTF_8)
+                    } else bytes
+                    result?.success(mapOf("name" to name, "bytes" to dataBytes))
             }
         } catch (error: Exception) {
             pendingSaveBytes = null

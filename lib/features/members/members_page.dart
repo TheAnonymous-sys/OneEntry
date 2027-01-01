@@ -1395,13 +1395,7 @@ class _MemberDetailPage extends StatelessWidget {
   }
 
   double _memberAmount(LedgerEntry entry) {
-    if (entry.memberShares.isNotEmpty) {
-      return entry.memberShares
-          .where((MemberShare share) => share.memberId == memberId)
-          .map((MemberShare share) => share.amount)
-          .fold(0, (double sum, double value) => sum + value);
-    }
-    return entry.memberIds.isEmpty ? 0 : entry.amount / entry.memberIds.length;
+return entry.netShare(memberId);
   }
 
   Future<void> _deleteMember(BuildContext context, LedgerMember member) async {

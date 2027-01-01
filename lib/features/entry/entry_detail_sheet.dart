@@ -129,7 +129,18 @@ Future<void> showEntryDetailSheet({
               value: '预算外花销',
               valueColor: AppTheme.ledgerOf(context).expense,
             ),
-          if (history.isNotEmpty)
+if(entry.type==EntryType.expense && entry.entryUuid!=null)
+ListTile(contentPadding:EdgeInsets.zero,leading:const Icon(Icons.receipt_long_outlined),title:const Text('退款与报销'),subtitle:Text('已到账 ¥${(entry.recoveredMinor/100).toStringAsFixed(2)} · 实付 ¥${entry.netAmount.toStringAsFixed(2)}'),trailing:const Icon(Icons.chevron_right),onTap:(){
+Navigator.pop(sheetContext);
+Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_RecoveryPage(controller,entry)));
+}),
+if(entry.recoveryFor!=null) Builder(builder:(_){
+final original=controller.visibleEntries.where((e)=>e.entryUuid==entry.recoveryFor).firstOrNull;
+return ListTile(contentPadding:EdgeInsets.zero,title:Text('${entry.recoveryKind}到账 · 不计收入'),subtitle:Text(original==null?'原支出不可用':'原支出：${original.category} ¥${original.amount.toStringAsFixed(2)} ${original.note}'),onTap:original==null?null:(){
+Navigator.pop(sheetContext);
+Navigator.of(context).push(MaterialPageRoute<void>(builder:(_)=>_RecoveryPage(controller,original)));
+});}),
+if (history.isNotEmpty)
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               title: const Text('修改历史'),
@@ -288,3 +299,93 @@ String _dateTime(DateTime value) =>
     '${value.year}年${value.month}月${value.day}日'
     '${value.hour.toString().padLeft(2, '0')}:'
     '${value.minute.toString().padLeft(2, '0')}';
+
+class _RecoveryPage extends StatefulWidget {
+const _RecoveryPage(this.controller,this.original);
+final LedgerController controller;
+final LedgerEntry original;
+@override
+State<_RecoveryPage> createState()=>_RecoveryState();
+}
+class _RecoveryState extends State<_RecoveryPage>{
+String kind='退款';
+bool busy=false;
+late final amount=TextEditingController(text:widget.original.netAmount.toStringAsFixed(2));
+final note=TextEditingController();
+late int? account=accounts.any((a)=>a.id==widget.original.accountId)?widget.original.accountId:accounts.firstOrNull?.id;
+late int wallet=widget.original.walletSources.length==1 && members.any((m)=>m.id==widget.original.walletSources.first.sourceMemberId)?widget.original.walletSources.first.sourceMemberId!:0;
+DateTime when=DateTime.now();
+LedgerController get ledger=>widget.controller;
+List<LedgerAccount> get accounts=>ledger.accounts.where((a)=>!a.archived).toList();
+List<LedgerMember> get members=>ledger.members.where((m)=>!m.archived).toList();
+@override
+void dispose(){amount.dispose();note.dispose();super.dispose();}
+Future<void> save(Future<void> Function() action)async{
+if(busy)return;
+setState(()=>busy=true);
+try{
+await action();
+if(mounted)Navigator.pop(context);
+}catch(e){
+if(mounted){setState(()=>busy=false);ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e is StateError?e.message:'操作未完成，请核对账目和账户')));}
+}
+}
+Future<void> existing([LedgerEntry? linked])async{
+final unlink=linked!=null;
+final original=widget.original;
+final candidates=ledger.visibleEntries.where((e)=>e.type==EntryType.income&&e.recoveryFor==null&&e.amount<=original.netAmount).toList();
+String query='';
+final selected=linked??await showModalBottomSheet<LedgerEntry>(context:context,isScrollControlled:true,useSafeArea:true,builder:(ctx)=>StatefulBuilder(builder:(ctx,refresh){
+final list=candidates.where((e)=>'${e.note} ${e.category} ${e.amount.toStringAsFixed(2)} ${_dateTime(e.occurredAt)}'.contains(query)).toList();
+return FractionallySizedBox(heightFactor:.85,child:Padding(padding:EdgeInsets.fromLTRB(16,12,16,MediaQuery.viewInsetsOf(ctx).bottom),child:Column(children:[
+TextField(decoration:const InputDecoration(hintText:'搜索收入备注、金额、日期'),onChanged:(s)=>refresh(()=>query=s.trim())),
+if(list.isEmpty)const Text('没有未关联且不超过实付金额的收入'),
+Expanded(child:ListView.builder(itemCount:list.length,itemBuilder:(_,i){
+final e=list[i];return ListTile(title:Text('${e.category} ¥${e.amount.toStringAsFixed(2)} ${e.note}'),subtitle:Text('${_dateTime(e.occurredAt)} · ${_account(ledger,e.accountId)?.name??''}'),onTap:()=>Navigator.pop(ctx,e));
+})),
+])));
+}));
+if(selected==null||!mounted)return;
+final ok=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text(unlink?'解除关联？':'将这笔收入关联为$kind？'),content:Text('¥${selected.amount.toStringAsFixed(2)} ${selected.note}\n${unlink?'保留到账流水并重新计入收入。':'原支出将按实付统计。'}账户余额不变。'),actions:[
+TextButton(onPressed:()=>Navigator.pop(ctx),child:const Text('取消')),
+FilledButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('确认')),
+]));
+if(ok==true&&mounted)await save(()=>ledger.linkRecovery(original,selected,kind,unlink:unlink));
+}
+@override
+Widget build(BuildContext context){
+final original=widget.original;
+return Scaffold(appBar:AppBar(title:const Text('退款与报销')),body:SafeArea(child:AbsorbPointer(absorbing:busy,child:ListView(padding:const EdgeInsets.all(16),children:[
+Text('${original.category} · ${original.note}',style:Theme.of(context).textTheme.titleLarge),
+Text('原支出 ¥${original.amount.toStringAsFixed(2)}　实付 ¥${original.netAmount.toStringAsFixed(2)}'),
+const SizedBox(height:8),
+const Text('只记录已经到账的钱。到账按实际日期入账，冲减原支出当期的消费和预算，不重复计入收入。'),
+for(final e in ledger.visibleEntries.where((e)=>e.recoveryFor==original.entryUuid))
+ListTile(contentPadding:EdgeInsets.zero,title:Text('${e.recoveryKind} ¥${e.amount.toStringAsFixed(2)}'),subtitle:Text('${_dateTime(e.occurredAt)} · ${_account(ledger,e.accountId)?.name??''}'),trailing:TextButton(onPressed:()=>existing(e),child:const Text('解除关联'))),
+if(original.netAmount>0)...[
+const Divider(height:32),
+SegmentedButton<String>(segments:const [ButtonSegment(value:'退款',label:Text('退款')),ButtonSegment(value:'报销',label:Text('报销'))],selected:{kind},onSelectionChanged:(s)=>setState(()=>kind=s.first)),
+TextButton.icon(icon:const Icon(Icons.link),label:const Text('已经记过了，关联已有收入'),onPressed:()=>existing()),
+TextField(controller:amount,keyboardType:const TextInputType.numberWithOptions(decimal:true),decoration:const InputDecoration(labelText:'本次到账金额',prefixText:'¥ ')),
+DropdownButtonFormField<int>(initialValue:account,isExpanded:true,decoration:const InputDecoration(labelText:'到账账户'),items:[for(final a in accounts)DropdownMenuItem(value:a.id,child:Text(a.name))],onChanged:(v)=>account=v),
+DropdownButtonFormField<int>(initialValue:wallet,isExpanded:true,decoration:const InputDecoration(labelText:'入账荷包'),items:[const DropdownMenuItem(value:0,child:Text('公共资金')),for(final m in members)DropdownMenuItem(value:m.id,child:Text(m.name))],onChanged:(v)=>wallet=v??0),
+ListTile(contentPadding:EdgeInsets.zero,title:const Text('到账时间'),subtitle:Text(_dateTime(when)),trailing:const Icon(Icons.calendar_month_outlined),onTap:()async{
+final d=await showDatePicker(context:context,initialDate:when,firstDate:DateTime(1900),lastDate:DateTime.now());
+if(d==null||!context.mounted)return;
+final t=await showTimePicker(context:context,initialTime:TimeOfDay.fromDateTime(when));
+if(t!=null&&mounted)setState(()=>when=DateTime(d.year,d.month,d.day,t.hour,t.minute));
+}),
+TextField(controller:note,decoration:const InputDecoration(labelText:'备注（选填）')),
+const SizedBox(height:20),
+FilledButton(onPressed:busy?null:()=>save(()async{
+final raw=amount.text.trim();
+final value=double.tryParse(raw);
+if(!RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(raw)||value==null||value<=0||value>original.netAmount)throw StateError('金额须大于零且不超过实付金额，最多两位小数');
+if(account==null)throw StateError('请选择到账账户');
+if(when.isAfter(DateTime.now()))throw StateError('到账时间不能在未来');
+await ledger.addEntry(LedgerEntry(id:0,type:EntryType.income,amount:value,category:kind,occurredAt:when,note:note.text.trim().isEmpty?original.note:note.text.trim(),accountId:account!,memberIds:original.memberIds,visibility:original.visibility,visibleMemberIds:original.visibleMemberIds,walletSources:[WalletSource(sourceMemberId:wallet==0?null:wallet,amount:value)],recoveryFor:original.entryUuid,recoveryKind:kind));
+}),child:Text('新增$kind到账')),
+],
+]))));
+}
+}

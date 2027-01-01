@@ -223,28 +223,31 @@ class LedgerController extends ChangeNotifier {
   }
 
   List<LedgerEntry> get visibleEntries => entries;
-
+Future<void> linkRecovery(LedgerEntry expense,LedgerEntry income,String kind,{bool unlink=false})async{
+await _repository.linkRecovery(expense.entryUuid!,income.id,kind,unlink:unlink);
+await initialize();
+}
   double incomeForMonth(DateTime month) => entriesForMonth(month)
       .where((LedgerEntry entry) => entry.type == EntryType.income)
-      .fold(0, (double sum, LedgerEntry entry) => sum + entry.amount);
+      .fold(0, (double sum, LedgerEntry entry) => sum + entry.netAmount);
 
   double expenseForMonth(DateTime month) => entriesForMonth(month)
       .where((LedgerEntry entry) => entry.type == EntryType.expense)
-      .fold(0, (double sum, LedgerEntry entry) => sum + entry.amount);
+      .fold(0, (double sum, LedgerEntry entry) => sum + entry.netAmount);
 
   double budgetExpenseForMonth(DateTime month) => entriesForMonth(month)
       .where(
         (LedgerEntry entry) =>
             entry.type == EntryType.expense && !entry.outsideBudget,
       )
-      .fold(0, (double sum, LedgerEntry entry) => sum + entry.amount);
+      .fold(0, (double sum, LedgerEntry entry) => sum + entry.netAmount);
 
   double outsideBudgetExpenseForMonth(DateTime month) => entriesForMonth(month)
       .where(
         (LedgerEntry entry) =>
             entry.type == EntryType.expense && entry.outsideBudget,
       )
-      .fold(0, (double sum, LedgerEntry entry) => sum + entry.amount);
+      .fold(0, (double sum, LedgerEntry entry) => sum + entry.netAmount);
 
   // Completion means the transaction committed. A later reload failure must
   // never lead to submitting this draft a second time.

@@ -89,19 +89,19 @@ class _BudgetPageState extends State<BudgetPage> {
               )) {
         categorySpent.update(
           entry.category,
-          (value) => value + entry.amount,
-          ifAbsent: () => entry.amount,
+          (value) => value + entry.netAmount,
+          ifAbsent: () => entry.netAmount,
         );
         if (entry.memberShares.isNotEmpty) {
           for (final MemberShare share in entry.memberShares) {
             memberSpent.update(
               share.memberId,
-              (double value) => value + share.amount,
-              ifAbsent: () => share.amount,
+              (double value) => value + entry.netShare(share.memberId),
+              ifAbsent: () => entry.netShare(share.memberId),
             );
           }
         } else if (entry.memberIds.isNotEmpty) {
-          final double share = entry.amount / entry.memberIds.length;
+          final double share = entry.netAmount / entry.memberIds.length;
           for (final int memberId in entry.memberIds) {
             memberSpent.update(
               memberId,

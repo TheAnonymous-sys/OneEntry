@@ -142,7 +142,11 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       ],
                     ),
                     const SizedBox(height: 8),
-                    if (!DateUtils.isSameDay(range.start, range.end)) ...[
+if(_mode=='day'||(_mode=='year'&&range.end.month==1)||DateUtils.isSameDay(range.start,range.end))...[
+if(_showIncome) _amountBar(context,income,expense,true),
+if(_showExpense) _amountBar(context,expense,income,false),
+const SizedBox(height:8),
+]else ...[ 
                       _InteractiveLineChart(
                         entries: entries,
                         range: range,
@@ -166,7 +170,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
                       ),
                     ],
                     Text(
-                      '对比 ${previous.start.year}/${previous.start.month}/${previous.start.day} 至 ${previous.end.year}/${previous.end.month}/${previous.end.day}',
+DateUtils.isSameDay(previous.start,previous.end)?'对比 ${previous.start.year}/${previous.start.month}/${previous.start.day}':'对比 ${previous.start.year}/${previous.start.month}/${previous.start.day} 至 ${previous.end.year}/${previous.end.month}/${previous.end.day}',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                     const SizedBox(height: 6),
@@ -289,13 +293,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
       await widget.controller.updateEntry(entry, updated);
     }
   }
-
+Widget _amountBar(BuildContext context,double amount,double other,bool income){
+final maximum=math.max(amount,other);
+return Padding(padding:const EdgeInsets.symmetric(vertical:6),child:LinearProgressIndicator(value:maximum<=0?0:amount/maximum,minHeight:12,borderRadius:BorderRadius.circular(6),color:income?AppTheme.ledgerOf(context).income:AppTheme.ledgerOf(context).expense,semanticsLabel:income?'收入':'支出',semanticsValue:amount.toStringAsFixed(2)));
+}
   List<LedgerEntry> _entries(({DateTime start, DateTime end}) range) => widget
       .controller
       .entries
       .where(
         (entry) =>
-            entry.occurredAt.compareTo(range.start) >= 0 &&
+entry.netAmount>0 && entry.occurredAt.compareTo(range.start) >= 0 &&
             entry.occurredAt.compareTo(range.end) <= 0 &&
             entry.type != EntryType.transfer &&
             entry.type != EntryType.adjustment,
@@ -304,7 +311,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
 
   double _sum(List<LedgerEntry> entries, EntryType type) => entries
       .where((entry) => entry.type == type)
-      .fold(0, (sum, entry) => sum + entry.amount);
+      .fold(0, (sum, entry) => sum + entry.netAmount);
 
   List<_Slice> _categorySlices(List<LedgerEntry> entries) {
     final Map<String, double> values = <String, double>{};
@@ -313,8 +320,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
     )) {
       values.update(
         entry.category,
-        (value) => value + entry.amount,
-        ifAbsent: () => entry.amount,
+        (value) => value + entry.netAmount,
+        ifAbsent: () => entry.netAmount,
       );
     }
     int index = 0;
@@ -340,12 +347,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
             .where((LedgerMember member) => member.id == id && !member.archived)
             .firstOrNull;
         if (member == null) continue;
-        final double share = entry.memberShares.isNotEmpty
-            ? entry.memberShares
-                  .where((MemberShare item) => item.memberId == id)
-                  .map((MemberShare item) => item.amount)
-                  .fold(0, (double sum, double value) => sum + value)
-            : entry.amount / entry.memberIds.length;
+final double share=entry.netShare(id);
         values.update(id, (value) => value + share, ifAbsent: () => share);
       }
     }
@@ -606,7 +608,7 @@ class _StatisticsDetailPage extends StatelessWidget {
                                 ? null
                                 : Text(entry.note),
                             trailing: Text(
-                              '${entry.type == EntryType.expense ? '-' : '+'}¥${entry.amount.toStringAsFixed(2)}',
+                              '${entry.type == EntryType.expense ? '-' : '+'}¥${entry.netAmount.toStringAsFixed(2)}',
                               style: TextStyle(
                                 color: entry.type == EntryType.expense
                                     ? AppTheme.ledgerOf(context).expense
@@ -785,7 +787,7 @@ class _BreakdownCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 12),
-            Row(
+Flex(direction:MediaQuery.sizeOf(context).width<450||MediaQuery.textScalerOf(context).scale(14)>18?Axis.vertical:Axis.horizontal,
               children: <Widget>[
                 SizedBox(
                   width: 166,
@@ -802,7 +804,7 @@ class _BreakdownCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 12),
-                Expanded(
+Flexible(fit:FlexFit.loose,flex:MediaQuery.sizeOf(context).width<450||MediaQuery.textScalerOf(context).scale(14)>18?0:1,
                   child: Column(
                     children: slices.take(6).map((item) {
                       return Padding(
@@ -913,8 +915,8 @@ class _InteractiveLineChart extends StatelessWidget {
       final index = yearly
           ? entry.occurredAt.month - 1
           : day.clamp(0, buckets - 1);
-      if (entry.type == EntryType.income) income[index] += entry.amount;
-      if (entry.type == EntryType.expense) expense[index] += entry.amount;
+      if (entry.type == EntryType.income) income[index] += entry.netAmount;
+      if (entry.type == EntryType.expense) expense[index] += entry.netAmount;
     }
     final DateTime middle = range.start.add(
       Duration(

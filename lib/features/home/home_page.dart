@@ -150,16 +150,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         }).toList();
         final double income = periodEntries
             .where((entry) => entry.type == EntryType.income)
-            .fold(0.0, (sum, entry) => sum + entry.amount);
+            .fold(0.0, (sum, entry) => sum + entry.netAmount);
         final double expense = periodEntries
             .where((entry) => entry.type == EntryType.expense)
-            .fold(0.0, (sum, entry) => sum + entry.amount);
+            .fold(0.0, (sum, entry) => sum + entry.netAmount);
         final double budgetSpent = periodEntries
             .where(
               (entry) =>
                   entry.type == EntryType.expense && !entry.outsideBudget,
             )
-            .fold(0.0, (sum, entry) => sum + entry.amount);
+            .fold(0.0, (sum, entry) => sum + entry.netAmount);
         final bool monthlyPeriod =
             _year != null && _month != null && _day == null;
         final DateTime? selectedBudgetMonth = monthlyPeriod
@@ -617,10 +617,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final DateTime date = values.first.occurredAt;
     final double income = values
         .where((item) => item.type == EntryType.income)
-        .fold(0, (sum, item) => sum + item.amount);
+        .fold(0, (sum, item) => sum + item.netAmount);
     final double expense = values
         .where((item) => item.type == EntryType.expense)
-        .fold(0, (sum, item) => sum + item.amount);
+        .fold(0, (sum, item) => sum + item.netAmount);
     final bool enlarged = MediaQuery.textScalerOf(context).scale(13) > 20;
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 14, 4, 7),
@@ -1445,7 +1445,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       ),
     );
     if (confirmed != true) return;
-    await widget.controller.deleteEntries(entries);
+try{await widget.controller.deleteEntries(entries);}on StateError catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.message)));return;}
     if (mounted) {
       _exitSelection();
       ScaffoldMessenger.of(
@@ -1650,11 +1650,11 @@ class _SummaryCard extends StatelessWidget {
                     ? Row(
                         children: <Widget>[
                           Expanded(
-                            child: Text(
+child: FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerLeft,child:Text(
                               loadingBudget
                                   ? '正在读取预算…'
                                   : hasBudget
-                                  ? '${month ?? ''}月预算\n¥${budget!.toStringAsFixed(2)}'
+                                  ? '${month ?? ''}月预算 ¥${budget!.toStringAsFixed(2)}'
                                   : '${month ?? ''}月未设置预算',
 
                               style: const TextStyle(
@@ -1662,15 +1662,15 @@ class _SummaryCard extends StatelessWidget {
                                 fontWeight: FontWeight.w600,
                                 color: Colors.white,
                               ),
-                            ),
+)),
                           ),
                           if (!loadingBudget && hasBudget) ...<Widget>[
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
+child:FittedBox(fit:BoxFit.scaleDown,alignment:Alignment.centerRight,child:Text(
                                 over
-                                    ? '超支\n¥${(spent - budget!).toStringAsFixed(2)}'
-                                    : '剩余\n¥${(budget! - spent).toStringAsFixed(2)}',
+                                    ? '超支 ¥${(spent - budget!).toStringAsFixed(2)}'
+                                    : '剩余 ¥${(budget! - spent).toStringAsFixed(2)}',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
                                   fontSize: 13,
@@ -1678,7 +1678,7 @@ class _SummaryCard extends StatelessWidget {
                                       ? const Color(0xFFFFD5D5)
                                       : Colors.white,
                                 ),
-                              ),
+)),
                             ),
                             const Icon(
                               Icons.chevron_right,
@@ -1850,9 +1850,10 @@ class _EntryTile extends StatelessWidget {
         ? '余额调整'
         : transfer
         ? '转账'
-        : entry.category;
+:entry.recoveryKind??entry.category;
     final String noteText = <String>[
-      if (entry.outsideBudget) '预算外',
+if(entry.recoveredMinor>0)'实付 ¥${entry.netAmount.toStringAsFixed(2)}',
+if(entry.outsideBudget)'预算外',
       if (entry.note.isNotEmpty) entry.note,
     ].join(' · ');
     final bool enlarged =
@@ -2120,7 +2121,8 @@ class _EntryTile extends StatelessWidget {
   }
 
   Future<void> _confirmDelete(BuildContext context) async {
-    final bool? confirmed = await showDialog<bool>(
+if(entry.recoveryFor!=null||entry.recoveredMinor>0){ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('请先在原支出详情解除关联')));return;}
+final bool? confirmed = await showDialog<bool>(
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: const Text('删除这笔账目？'),
