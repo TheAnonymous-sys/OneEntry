@@ -3478,7 +3478,7 @@ localId = rows.first['id'] as int;
         accountIds[account.sourceId] = localId;
       }
       final int fallbackAccountId = accountIds.values.isNotEmpty
-:payment? -1 : ((await txn.query(
+? accountIds.values.first : payment ? -1
           : ((await txn.query(
                   'accounts',
                   columns: <String>['id'],
